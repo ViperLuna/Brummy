@@ -29,6 +29,22 @@ export const normalizeCode = (c: string): string => c.toUpperCase().replace(/[^A
 
 const PEER_PREFIX = 'brummy-';
 const CONNECT_TIMEOUT_MS = 25000;
+/**
+ * STUN finds each player's public address; TURN relays the (encrypted) game traffic when a direct link is
+ * impossible, e.g. phone on mobile data <-> laptop on Wi-Fi. Ports 80/443 get through strict networks.
+ */
+const ICE_CONFIG = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:openrelay.metered.ca:80' },
+    { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' },
+    {
+      urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp'],
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+  ],
+};
 const log = (...a: unknown[]) => console.info('[brummy-net]', ...a);
 
 // ---------------------------------------------------------------- PeerJS
@@ -48,7 +64,7 @@ async function peerHost(): Promise<HostEndpoint> {
   const { Peer } = await import('peerjs');
   for (let attempt = 0; attempt < 6; attempt++) {
     const code = makeCode();
-    const peer = new Peer(PEER_PREFIX + code, { debug: 0 });
+    const peer = new Peer(PEER_PREFIX + code, { debug: 0, config: ICE_CONFIG });
     const ok = await new Promise<boolean>((resolve, reject) => {
       const timer = window.setTimeout(() => reject(new Error('Could not reach the matchmaking server (timed out).')), 12000);
       peer.on('open', () => { window.clearTimeout(timer); resolve(true); });
@@ -78,7 +94,7 @@ async function peerHost(): Promise<HostEndpoint> {
 async function peerJoin(code: string, onStatus: (s: string) => void = () => {}): Promise<Conn> {
   const { Peer } = await import('peerjs');
   onStatus('Contacting the matchmaking server…');
-  const peer = new Peer({ debug: 0 });
+  const peer = new Peer({ debug: 0, config: ICE_CONFIG });
   await new Promise<void>((resolve, reject) => {
     const timer = window.setTimeout(() => reject(new Error('Could not reach the matchmaking server (timed out).')), 12000);
     peer.on('open', () => { window.clearTimeout(timer); log('guest registered as', peer.id); resolve(); });

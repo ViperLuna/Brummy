@@ -1117,6 +1117,19 @@ function myToken(): string {
 }
 const savedName = (): string => lsGet('brummy.name') ?? '';
 
+/** Phones pause pages when the screen sleeps; ask to keep it on while hosting or playing online. */
+let wakeLock: { release(): Promise<void> } | null = null;
+async function keepAwake(): Promise<void> {
+  try {
+    const nav = navigator as Navigator & { wakeLock?: { request(t: 'screen'): Promise<{ release(): Promise<void> }> } };
+    if (!nav.wakeLock || wakeLock) return;
+    wakeLock = await nav.wakeLock.request('screen');
+  } catch { /* not supported or denied */ }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && (hostSes || guestSes)) { wakeLock = null; void keepAwake(); }
+});
+
 function showOnline(): void {
   const sh = showModal(`<h2>Play online</h2>
     <p class="sub">Friends join with a short room code. The host's browser runs the game, so the host needs to stay connected.</p>
@@ -1139,6 +1152,7 @@ function showHostForm(error = ''): void {
     try {
       const ep = await hostEndpoint(transportKind());
       hostSes = new HostSession(ep, name, hostHooks());
+      void keepAwake();
       ep.onIncoming?.((info) => toast(info));
       renderHostLobby();
     } catch (e) { showHostForm((e as Error).message); }
@@ -1157,7 +1171,7 @@ function renderHostLobby(): void {
     .join('');
   const sh = showModal(`<h2>Your room</h2>
     <div class="roomcode" id="oCode">${h.code}</div>
-    <p class="sub" style="text-align:center">Friends choose “Join a game” and type this code.</p>
+    <p class="sub" style="text-align:center">Friends choose “Join a game” and type this code.<br>Keep this screen open and in front — phones pause pages in the background.</p>
     <ul class="plist">${rows}</ul>
     <div class="row"><label>Table size</label><select id="oSeats">${[2, 3, 4, 5, 6].map((n) => `<option value="${n}" ${n === seats ? 'selected' : ''} ${n < humans ? 'disabled' : ''}>${n} players</option>`).join('')}</select></div>
     <div class="row"><label>Bots fill empty seats</label><select id="oLevel">${['easy', 'normal', 'hard', 'mixed'].map((l) => `<option value="${l}" ${l === lobbySettings.level ? 'selected' : ''}>${l[0].toUpperCase() + l.slice(1)}</option>`).join('')}</select></div>
@@ -1405,6 +1419,7 @@ async function joinGame(code: string, name: string): Promise<void> {
   clearRummyTimers();
   resetChat();
   turnClock = null;
+  void keepAwake();
   role = 'guest';
 }
 
