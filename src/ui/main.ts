@@ -26,6 +26,8 @@ const btnDiscard = $<HTMLButtonElement>('btnDiscard');
 const btnClear = $<HTMLButtonElement>('btnClear');
 const btnSort = $<HTMLButtonElement>('btnSort');
 const btnRummy = $<HTMLButtonElement>('btnRummy');
+const btnPause = $<HTMLButtonElement>('btnPause');
+const btnShow = $<HTMLButtonElement>('btnShow');
 
 const prefs: Prefs = (() => {
   try { return { speed: 'normal', sort: 'suit', config: null, ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') }; }
@@ -37,19 +39,21 @@ const scene = new Scene(tableEl, $('cards'), $('world'), $('zones'), $('ghosts')
 const btnFit = $<HTMLButtonElement>('btnFit');
 let state: GameState | null = null;
 const ui: UIState = {
-  selected: new Set(), sort: prefs.sort, customOrder: [], drag: null, human: 0, reveal: new Set(), dealing: false,
+  selected: new Set(), sort: prefs.sort, customOrder: [], drag: null, human: 0, spectate: false, showHands: false, reveal: new Set(), dealing: false,
   hoverFrom: null, hoverBad: false, droppable: new Set(), swappable: new Set(), mustPlay: null, canDraw: false, rummy: new Set(),
   cam: { zoom: 1, px: 0, py: 0 },
 };
 let botToken = 0;
 let pendingTake: number | null = null;
+let paused = false;
 let roundModalDismissed = false;
 let lastPointerType = 'mouse';
 
 let resizeTimer = 0;
 const speedMul = () => (prefs.speed === 'fast' ? 0.55 : prefs.speed === 'slow' ? 1.6 : 1);
 const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
-const isHumanTurn = () => !!state && state.phase === 'turn' && state.turn === ui.human && !ui.dealing;
+const isHumanTurn = () => !!state && !ui.spectate && state.phase === 'turn' && state.turn === ui.human && !ui.dealing;
+const isBotSeat = (p: number) => state!.config.players[p].kind === 'bot';
 const pname = (p: number) => state!.config.players[p].name;
 
 // ---------------------------------------------------------------- persistence
@@ -97,7 +101,7 @@ function refresh(opts: Parameters<Scene['render']>[2] = {}): void {
   if (mine && s.turnPhase === 'play' && ui.selected.size) {
     for (const m of s.melds) if (layoffOptions(m, [...ui.selected], s.wildRank, s.config).length) ui.droppable.add(m.id);
   }
-  const ro = ui.dealing ? [] : rummyOptions(s, ui.human);
+  const ro = ui.dealing || ui.spectate ? [] : rummyOptions(s, ui.human);
   ui.rummy = new Set(ro.map((o) => o.cardId));
   scene.render(s, ui, opts);
   announceRummy(ro);
@@ -127,11 +131,11 @@ function updateStatusBase(msg?: string): void {
   const s = state!;
   if (msg) { statusEl.innerHTML = msg; return; }
   if (s.phase === 'roundOver') {
-    statusEl.innerHTML = s.winner === ui.human ? '<b>You went out!</b> Nice.' : `<b>${escapeHtml(pname(s.winner!))}</b> went out.`;
+    statusEl.innerHTML = !ui.spectate && s.winner === ui.human ? '<b>You went out!</b> Nice.' : `<b>${escapeHtml(pname(s.winner!))}</b> went out.`;
     return;
   }
   if (ui.dealing) { statusEl.innerHTML = `<b>${escapeHtml(pname(s.dealer))}</b> is dealing…`; return; }
-  if (s.turn !== ui.human) { statusEl.innerHTML = `<b>${escapeHtml(pname(s.turn))}</b> is thinking…`; return; }
+  if (ui.spectate || s.turn !== ui.human) { statusEl.innerHTML = paused ? '<b>Paused.</b> Press Resume to keep watching.' : `<b>${escapeHtml(pname(s.turn))}</b> is thinking…`; return; }
   if (s.turnPhase === 'start') {
     const sw = ui.swappable.size ? ' <b>Glowing wilds</b> can be swapped.' : '';
     statusEl.innerHTML = `<b>Your turn.</b> Draw, or tap a discard to take it and all cards above it.${sw}`;
@@ -149,6 +153,27 @@ function updateStatusBase(msg?: string): void {
 function updateButtons(): void {
   const s = state!;
   const mine = isHumanTurn();
+  btnPause.hidden = true;
+  btnShow.hidden = true;
+  btnSort.hidden = false;
+  btnMeld.hidden = false;
+  if (ui.spectate) {
+    btnSort.hidden = true;
+    btnRummy.hidden = true;
+    btnClear.hidden = true;
+    btnDiscard.hidden = true;
+    btnShow.hidden = false;
+    btnShow.textContent = ui.showHands ? 'Hide hands' : 'Show hands';
+    if (s.phase === 'roundOver') {
+      btnMeld.textContent = s.gameWinner !== null ? 'Results' : 'Next round';
+      btnMeld.disabled = ui.dealing;
+    } else {
+      btnMeld.hidden = true;
+      btnPause.hidden = false;
+      btnPause.textContent = paused ? 'Resume' : 'Pause';
+    }
+    return;
+  }
   btnSort.textContent = 'Sort: ' + (ui.sort === 'custom' ? 'mine' : ui.sort);
   if (s.phase === 'roundOver') {
     btnMeld.textContent = s.gameWinner !== null ? 'Results' : 'Next round';
@@ -204,13 +229,15 @@ function next(): void {
     window.setTimeout(() => { if (state && state.phase === 'roundOver' && !roundModalDismissed) showRoundSummary(); }, 1200 * speedMul());
     return;
   }
-  if (state.turn !== ui.human) void botLoop(++botToken);
+  if (isBotSeat(state.turn)) void botLoop(++botToken);
 }
 
 async function botLoop(tok: number): Promise<void> {
-  while (tok === botToken && state && state.phase === 'turn' && state.turn !== ui.human && !ui.dealing) {
+  while (tok === botToken && state && state.phase === 'turn' && isBotSeat(state.turn) && !ui.dealing) {
     refresh();
+    while (paused && tok === botToken) await sleep(120);
     await sleep(420 * speedMul());
+    while (paused && tok === botToken) await sleep(120);
     while (Date.now() < pauseUntil && tok === botToken) await sleep(60);
     if (tok !== botToken || !state) return;
     const a = botNextAction(state);
@@ -282,7 +309,7 @@ function doRummy(player: number, o: RummyOption): boolean {
   const res = applyAction(state, { type: 'rummy', player, cardId: o.cardId, meldId: o.meldId, optionKey: o.optionKey });
   if (!res.ok) { toast(res.error, true); refresh(); return false; }
   pauseUntil = Date.now() + 900 * speedMul();
-  toast(player === ui.human ? `Rummy! You took the ${cardName(o.cardId)}.` : `${pname(player)} called Rummy! (${cardName(o.cardId)})`);
+  toast(!ui.spectate && player === ui.human ? `Rummy! You took the ${cardName(o.cardId)}.` : `${pname(player)} called Rummy! (${cardName(o.cardId)})`);
   save();
   refresh();
   return true;
@@ -324,14 +351,16 @@ function scanBotRummy(): void {
     if (pc.level === 'easy' && Math.random() < 0.35) return; // didn't notice this one
     const [lo, hi] = pc.level === 'easy' ? [3500, 8000] : pc.level === 'normal' ? [1500, 4000] : [700, 2200];
     const delay = (lo + Math.random() * (hi - lo)) * speedMul();
-    rummyTimers.set(i, window.setTimeout(() => {
+    const fire = (): void => {
       rummyTimers.delete(i);
+      if (paused) { rummyTimers.set(i, window.setTimeout(fire, 250)); return; }
       if (!state || state.phase !== 'turn' || ui.dealing) return;
       const a = botRummyAction(state, i);
       if (!a || a.type !== 'rummy') return;
       const o = rummyOptions(state, i).find((x) => x.cardId === a.cardId && x.meldId === a.meldId && x.optionKey === a.optionKey);
       if (o) doRummy(i, o);
-    }, delay));
+    };
+    rummyTimers.set(i, window.setTimeout(fire, delay));
   });
 }
 
@@ -389,6 +418,12 @@ function onCardClick(id: number): void {
   const info = scene.zoneOf.get(id);
   if (!info) return;
   if (ui.dealing) return;
+  if (ui.spectate) {
+    // watchers just look: tapping anything zooms to that player's area
+    if (info.zone === 'hand') focusArea(info.owner!);
+    else if (info.zone === 'meld') { const mm = state.melds.find((x) => x.id === info.meldId); if (mm) focusArea(mm.home); }
+    return;
+  }
   if (info.zone === 'hand' && info.owner !== ui.human) { focusArea(info.owner!); return; }
   if (info.zone === 'meld') {
     const mm = state.melds.find((x) => x.id === info.meldId);
@@ -494,7 +529,7 @@ tableEl.addEventListener('pointerdown', (e) => {
   const info = card ? scene.zoneOf.get(Number(card.dataset.id)) : undefined;
   if (pts.size === 1) gesture = { startX: p.x, startY: p.y, px: ui.cam.px, py: ui.cam.py, fromHand: info?.zone === 'hand', moved: false };
   else { const [a, b] = [...pts.values()]; pinchDist = Math.hypot(a.x - b.x, a.y - b.y); if (gesture) gesture.moved = true; }
-  dragCand = pts.size === 1 && card && info?.zone === 'hand' && info.owner === ui.human && !ui.dealing ? { id: Number(card.dataset.id), startX: p.x, startY: p.y } : null;
+  dragCand = pts.size === 1 && card && info?.zone === 'hand' && info.owner === ui.human && !ui.dealing && !ui.spectate ? { id: Number(card.dataset.id), startX: p.x, startY: p.y } : null;
 });
 window.addEventListener('pointermove', (e) => {
   if (!pts.has(e.pointerId)) return;
@@ -608,6 +643,8 @@ btnMeld.onclick = () => {
   layDown();
 };
 btnDiscard.onclick = discardSelected;
+btnPause.onclick = () => { paused = !paused; refresh(); };
+btnShow.onclick = () => { ui.showHands = !ui.showHands; refresh(); };
 btnClear.onclick = () => { ui.selected.clear(); closeChooser(); refresh(); };
 btnSort.onclick = () => {
   // suit -> rank -> mine (only once you've dragged cards into your own order) -> suit
@@ -648,6 +685,9 @@ function startNewGame(cfg: Config): void {
   savePrefs();
   state = newGame(cfg, (Date.now() ^ (Math.random() * 0x7fffffff)) | 0);
   ui.human = Math.max(0, cfg.players.findIndex((p) => p.kind === 'human'));
+  ui.spectate = !cfg.players.some((p) => p.kind === 'human');
+  ui.showHands = false;
+  paused = false;
   save();
   void playDeal();
 }
@@ -658,6 +698,9 @@ function resume(s: GameState): void {
   botToken++;
   state = s;
   ui.human = Math.max(0, s.config.players.findIndex((p) => p.kind === 'human'));
+  ui.spectate = !s.config.players.some((p) => p.kind === 'human');
+  ui.showHands = false;
+  paused = false;
   resetOrder(true);
   ui.selected.clear();
   ui.dealing = false;
@@ -686,7 +729,7 @@ function showRoundSummary(): void {
   const gw = s.gameWinner;
   const head = gw !== null
     ? `<h2>🏆 ${escapeHtml(pname(gw))} wins the game!</h2><p>Reached ${s.config.goal} points.</p>`
-    : `<h2>${s.winner === ui.human ? 'You went out!' : escapeHtml(pname(s.winner!)) + ' went out'}</h2>`;
+    : `<h2>${!ui.spectate && s.winner === ui.human ? 'You went out!' : escapeHtml(pname(s.winner!)) + ' went out'}</h2>`;
   const sh = showModal(`${head}
     <table class="scores"><tr><th>Player</th><th>On table</th><th>In hand</th><th>Round</th><th>Total</th></tr>${rows}</table>
     <p class="sub">Dealer next: ${escapeHtml(pname((s.dealer + 1) % s.config.players.length))}${s.config.goal === 0 ? ' · Many Points mode: your totals are saved automatically.' : ''}</p>
@@ -756,16 +799,20 @@ function showRules(): void {
   sh.querySelector<HTMLElement>('#mBack')!.onclick = () => (state ? hideModal() : showMenu());
 }
 
-const BOT_NAMES = ['Ruby', 'Jax', 'Mo', 'Pixie', 'Gus'];
+const BOT_NAMES = ['Ruby', 'Jax', 'Mo', 'Pixie', 'Gus', 'Nova'];
 
 function showSettings(): void {
   const base = prefs.config ?? defaultConfig();
-  const bots = base.players.length - 1;
-  const lvl = base.players[1]?.level ?? 'normal';
+  const watching = base.players.every((p) => p.kind === 'bot');
+  const bots = Math.min(5, Math.max(1, watching ? 2 : base.players.length - 1));
+  const watchN = Math.min(6, Math.max(2, watching ? base.players.length : 3));
+  const lvl = (watching ? base.players[0] : base.players[1])?.level ?? 'normal';
   const sh = showModal(`<h2>New game</h2>
-    <div class="row"><label>Your name</label><input id="sName" maxlength="14" value="${escapeHtml(base.players[0].name)}"></div>
-    <div class="row"><label>Computer opponents</label><select id="sBots">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${n === bots ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
-    <div class="row"><label>Opponent skill</label><select id="sLevel">${(['easy', 'normal', 'hard'] as Level[]).map((l) => `<option value="${l}" ${l === lvl ? 'selected' : ''}>${l[0].toUpperCase() + l.slice(1)}</option>`).join('')}</select></div>
+    <div class="row"><label>Just watch <span class="sub">(spectator: all seats are bots)</span></label><input id="sSpec" type="checkbox" style="width:auto" ${watching ? 'checked' : ''}></div>
+    <div class="row" id="rowName"><label>Your name</label><input id="sName" maxlength="14" value="${escapeHtml(base.players[0].name)}"></div>
+    <div class="row" id="rowWatchN"><label>Bots playing</label><select id="sWatchN">${[2, 3, 4, 5, 6].map((n) => `<option value="${n}" ${n === watchN ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+    <div class="row" id="rowBots"><label>Computer opponents</label><select id="sBots">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${n === bots ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+    <div class="row"><label>Opponent skill</label><select id="sLevel">${(['easy', 'normal', 'hard'] as Level[]).map((l) => `<option value="${l}" ${l === lvl ? 'selected' : ''}>${l[0].toUpperCase() + l.slice(1)}</option>`).join('')}<option value="mixed">Mixed (random)</option></select></div>
     <div class="row"><label>Goal score <span class="sub">(0 = Many Points, play forever)</span></label><input id="sGoal" type="number" min="0" step="50" value="${base.goal}"></div>
     <details><summary>Advanced rules</summary>
       <div class="row"><label>Decks <span class="sub">(auto adds a second for 5+ players)</span></label><select id="sDecks"><option value="0">Auto</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></div>
@@ -778,16 +825,30 @@ function showSettings(): void {
     </details>
     <div class="foot"><button id="sCancel" class="ghostbtn">Cancel</button><button id="sRules" class="ghostbtn">How to play</button><button id="sGo" class="primary">Deal me in</button></div>`);
   sh.querySelector<HTMLSelectElement>('#sDecks')!.value = String(base.decks);
+  const spec = sh.querySelector<HTMLInputElement>('#sSpec')!;
+  const syncSpec = () => {
+    sh.querySelector<HTMLElement>('#rowName')!.hidden = spec.checked;
+    sh.querySelector<HTMLElement>('#rowBots')!.hidden = spec.checked;
+    sh.querySelector<HTMLElement>('#rowWatchN')!.hidden = !spec.checked;
+  };
+  spec.onchange = syncSpec;
+  syncSpec();
   sh.querySelector<HTMLElement>('#sCancel')!.onclick = () => (state ? hideModal() : showMenu());
   sh.querySelector<HTMLElement>('#sRules')!.onclick = () => showRules();
   sh.querySelector<HTMLElement>('#sGo')!.onclick = () => {
     const val = (id: string) => sh.querySelector<HTMLInputElement>(id)!.value;
     const num = (id: string, d: number) => { const n = Number(val(id)); return Number.isFinite(n) ? Math.round(n) : d; };
-    const nb = num('#sBots', 2);
-    const level = val('#sLevel') as Level;
+    const levelSel = val('#sLevel');
+    const pick = (): Level => (levelSel === 'mixed' ? (['easy', 'normal', 'hard'] as Level[])[Math.floor(Math.random() * 3)] : (levelSel as Level));
     const cfg = defaultConfig();
-    cfg.players = [{ name: val('#sName').trim() || 'You', kind: 'human', level: 'normal', color: PLAYER_COLORS[0] }];
-    for (let i = 0; i < nb; i++) cfg.players.push({ name: BOT_NAMES[i], kind: 'bot', level, color: PLAYER_COLORS[i + 1] });
+    if (spec.checked) {
+      const nw = Math.max(2, Math.min(6, num('#sWatchN', 3)));
+      cfg.players = Array.from({ length: nw }, (_, i) => ({ name: BOT_NAMES[i], kind: 'bot' as const, level: pick(), color: PLAYER_COLORS[i] }));
+    } else {
+      const nb = Math.max(1, Math.min(5, num('#sBots', 2)));
+      cfg.players = [{ name: val('#sName').trim() || 'You', kind: 'human', level: 'normal', color: PLAYER_COLORS[0] }];
+      for (let i = 0; i < nb; i++) cfg.players.push({ name: BOT_NAMES[i], kind: 'bot', level: pick(), color: PLAYER_COLORS[i + 1] });
+    }
     cfg.goal = Math.max(0, num('#sGoal', 500));
     cfg.decks = num('#sDecks', 0);
     cfg.points = { low: num('#pLow', 5), high: num('#pHigh', 10), ace: num('#pAce', 15), wild: num('#pWild', 100) };

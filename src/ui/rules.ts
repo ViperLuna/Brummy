@@ -57,6 +57,9 @@ export const RULES_HTML = `
   <li>First to the goal score wins. Set the goal to <b>0</b> for "Many Points" — play forever, and your totals are saved so you can pick up where you left off.</li>
 </ul>
 
+<h3>Watch mode</h3>
+<p>Tick <b>Just watch</b> in New game to sit back and let 2–6 bots play each other. Pause or resume whenever you like, flip on <b>Show hands</b> to see what everyone's holding, and tap any area to zoom in. When a round ends you decide when the next one is dealt.</p>
+
 <h3>Controls</h3>
 <ul>
   <li><b>Tap cards</b> in your hand to select them, then <b>Lay down</b> (for a new run or set), or tap a glowing meld to add to it.</li>

@@ -10,6 +10,10 @@ export interface UIState {
   /** card currently being dragged within the hand, at screen coords */
   drag: { id: number; x: number; y: number } | null;
   human: number;
+  /** watching an all-bot game: nobody holds a hand */
+  spectate: boolean;
+  /** spectators can choose to see every hand */
+  showHands: boolean;
   /** while dealing, cards in this set show face-up for everyone */
   reveal: Set<number>;
   dealing: boolean;
@@ -340,7 +344,7 @@ export class Scene {
       const info = p.info;
       let up = false;
       if (info.zone === 'discard' || info.zone === 'meld') up = true;
-      else if (info.zone === 'hand') up = info.owner === h || over || ui.reveal.has(id);
+      else if (info.zone === 'hand') up = (info.owner === h && !ui.spectate) || ui.showHands || over || ui.reveal.has(id);
       if (ui.reveal.has(id)) up = true;
       if (opts.allOnPile) up = false;
       el.style.transitionDelay = (opts.delays?.get(id) ?? 0) + 'ms';
