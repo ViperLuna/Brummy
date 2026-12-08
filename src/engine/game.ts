@@ -95,6 +95,9 @@ export function startRound(s: GameState, first = false): void {
 }
 
 const nm = (s: GameState, p: number) => s.config.players[p].name;
+/** The default human name is "You", which needs second-person grammar. */
+export const isYou = (s: GameState, p: number) => s.config.players[p].kind === 'human' && s.config.players[p].name === 'You';
+export const poss = (s: GameState, p: number) => (isYou(s, p) ? 'Your' : nm(s, p) + "'s");
 
 function reshuffleIfNeeded(s: GameState): void {
   if (s.draw.length > 0 || s.discard.length <= 1) return;
@@ -118,7 +121,7 @@ function afterPlay(s: GameState, p: number): void {
   if (s.hands[p].length === 0) {
     s.floating[p] = true;
     s.last = { type: 'float', player: p, cardIds: [] };
-    s.log.push(`${nm(s, p)} is floating! (played their last card)`);
+    s.log.push(`${nm(s, p)} ${isYou(s, p) ? 'are' : 'is'} floating! (played ${isYou(s, p) ? 'your' : 'their'} last card)`);
     nextTurn(s);
   }
 }
@@ -260,7 +263,7 @@ export function applyAction(s: GameState, a: Action): Result {
         }
         used();
         s.last = { type: 'layoff', player: p, cardIds: ids, meldId: m.id };
-        s.log.push(`${nm(s, p)} played onto ${m.home === p ? 'their own' : nm(s, m.home) + "'s"} ${m.kind}.`);
+        s.log.push(`${nm(s, p)} played onto ${m.home === p ? (isYou(s, p) ? 'your own' : 'their own') : isYou(s, m.home) ? 'your' : nm(s, m.home) + "'s"} ${m.kind}.`);
       }
       afterPlay(s, p);
       return OK;

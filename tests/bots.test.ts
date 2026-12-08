@@ -55,3 +55,26 @@ describe('bots', () => {
     playRounds(31337, 5, 'normal', 2);
   }, 120000);
 });
+
+describe('log grammar', () => {
+  it('never says "You is", "You has" or "You\'s" in the game log', () => {
+    for (let seed = 1; seed <= 6; seed++) {
+      const cfg = defaultConfig();
+      cfg.goal = 0;
+      cfg.players = [
+        { name: 'You', kind: 'human', level: 'hard', color: '#fff' },
+        { name: 'Ruby', kind: 'bot', level: 'hard', color: '#f00' },
+        { name: 'Jax', kind: 'bot', level: 'normal', color: '#0f0' },
+      ];
+      const s = newGame(cfg, seed * 101);
+      for (let round = 0; round < 3; round++) {
+        let steps = 0;
+        while (s.phase === 'turn' && steps++ < 2500) applyAction(s, botNextAction(s)!);
+        for (const line of s.log) {
+          expect(line).not.toMatch(/\bYou (is|has|was)\b|You's|You wins|You played onto their/);
+        }
+        if (s.phase === 'roundOver') startRound(s);
+      }
+    }
+  });
+});

@@ -1,7 +1,7 @@
 import '../styles.css';
 import { botNextAction, botRummyAction } from '../engine/bot';
 import { cardName, isWildCard, rankLabel } from '../engine/cards';
-import { applyAction, canTakeDiscard, newGame, rummyOptions, startRound, swapOptions } from '../engine/game';
+import { applyAction, canTakeDiscard, isYou, newGame, poss, rummyOptions, startRound, swapOptions } from '../engine/game';
 import type { RummyOption } from '../engine/game';
 import { layoffOptions, newMeldOptions } from '../engine/melds';
 import { enumeratePlays } from '../engine/plays';
@@ -345,7 +345,7 @@ function focusArea(p: number): void {
   ui.cam = { zoom, px, py };
   refresh();
   focused = { p, zoom: ui.cam.zoom, px: ui.cam.px, py: ui.cam.py }; // as clamped by the renderer
-  if (!focusHinted) { focusHinted = true; toast(`Showing ${pname(p)}'s area. Tap it again, or the round button in the corner, to zoom back out.`); }
+  if (!focusHinted) { focusHinted = true; toast(`Showing ${poss(state!, p).replace(/^Your$/, "your")} area. Tap it again, or the round button in the corner, to zoom back out.`); }
 }
 
 // ---------------------------------------------------------------- Rummy calls
@@ -488,7 +488,7 @@ function onCardClick(id: number): void {
     if (mm && !actionable) { focusArea(mm.home); return; }
   }
   if (state.phase === 'roundOver') return;
-  if (!isHumanTurn()) { toast(`Hang on — it's ${pname(state.turn)}'s turn.`); return; }
+  if (!isHumanTurn()) { toast(`Hang on — it's ${poss(state, state.turn)} turn.`); return; }
   closeChooser();
   const s = state;
   switch (info.zone) {
@@ -787,7 +787,7 @@ function showRoundSummary(): void {
     .join('');
   const gw = s.gameWinner;
   const head = gw !== null
-    ? `<h2>🏆 ${escapeHtml(pname(gw))} wins the game!</h2><p>Reached ${s.config.goal} points.</p>`
+    ? `<h2>🏆 ${escapeHtml(pname(gw))} ${isYou(s, gw) ? 'win' : 'wins'} the game!</h2><p>Reached ${s.config.goal} points.</p>`
     : `<h2>${!ui.spectate && s.winner === ui.human ? 'You went out!' : escapeHtml(pname(s.winner!)) + ' went out'}</h2>`;
   const sh = showModal(`${head}
     <table class="scores"><tr><th>Player</th><th>On table</th><th>In hand</th><th>Round</th><th>Total</th></tr>${rows}</table>
