@@ -6,7 +6,13 @@ import type { RummyOption } from '../engine/game';
 import { layoffOptions, newMeldOptions } from '../engine/melds';
 import { enumeratePlays } from '../engine/plays';
 import { PLAYER_COLORS, defaultConfig } from '../engine/types';
-import type { Action, Config, GameState, Level } from '../engine/types';
+import type { Action, Config, GameState, Level, Result } from '../engine/types';
+import { GuestSession, HostSession, cleanName } from '../net/session';
+import type { HostHooks, LobbyInfo } from '../net/session';
+import { hostEndpoint, normalizeCode } from '../net/transport';
+import type { TransportKind } from '../net/transport';
+import { makePerm, viewFor } from '../net/view';
+import type { PlayerView } from '../net/view';
 import { RULES_HTML } from './rules';
 import { Scene, escapeHtml } from './render';
 import type { UIState } from './render';
@@ -47,19 +53,41 @@ const ui: UIState = {
 let botToken = 0;
 let pendingTake: number | null = null;
 let paused = false;
+
+// online play state
+type Role = 'solo' | 'host' | 'guest';
+let role: Role = 'solo';
+let hostSes: HostSession | null = null;
+let guestSes: GuestSession | null = null;
+let viewKeys: { keys: Record<number, number>; keyBase: number } | null = null;
+let heldView: { v: PlayerView; deal: boolean } | null = null;
+const holdSeats = new Set<number>(); // host: seats whose player dropped
+const replacedSeats = new Set<number>(); // host: seats a bot has taken over
+let guestHold: string | null = null; // guest: the host's "waiting…" message
+const remoteQueue: [number, Action][] = [];
+const holdNow = () => paused || holdSeats.size > 0;
 let roundModalDismissed = false;
 let lastPointerType = 'mouse';
 
 let resizeTimer = 0;
 const speedMul = () => (prefs.speed === 'fast' ? 0.55 : prefs.speed === 'slow' ? 1.6 : 1);
 const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
-const isHumanTurn = () => !!state && !ui.spectate && state.phase === 'turn' && !state.lastCall && state.turn === ui.human && !ui.dealing;
+const isHumanTurn = () => !!state && !ui.spectate && state.phase === 'turn' && !state.lastCall && state.turn === ui.human && !ui.dealing && holdSeats.size === 0 && guestHold === null;
 const isBotSeat = (p: number) => state!.config.players[p].kind === 'bot';
 const pname = (p: number) => state!.config.players[p].name;
 
 // ---------------------------------------------------------------- persistence
-function save(): void {
+function broadcast(deal: boolean): void {
+  const h = hostSes;
+  const s = state;
+  if (!h || !s || !h.started) return;
+  if (deal) h.perm = makePerm(52 * s.decksUsed);
+  h.sendViews((seat) => viewFor(s, seat, h.perm), deal);
+}
+function save(opts: { deal?: boolean } = {}): void {
   if (!state) return;
+  if (role === 'guest') return;
+  if (role === 'host') { broadcast(!!opts.deal); return; } // online games aren't autosaved over your solo game
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch { /* storage full or blocked */ }
 }
 function loadSave(): GameState | null {
@@ -105,7 +133,7 @@ function refresh(opts: Parameters<Scene['render']>[2] = {}): void {
   }
   const ro = ui.dealing || ui.spectate ? [] : rummyOptions(s, ui.human);
   ui.rummy = new Set(ro.map((o) => o.cardId));
-  scene.render(s, ui, opts);
+  scene.render(s, ui, { ...opts, keys: viewKeys?.keys, keyBase: viewKeys?.keyBase });
   announceRummy(ro);
   scanBotRummy();
   scheduleLastCall();
@@ -133,6 +161,11 @@ function updateStatus(msg?: string): void {
 function updateStatusBase(msg?: string): void {
   const s = state!;
   if (msg) { statusEl.innerHTML = msg; return; }
+  if (holdSeats.size && s.phase === 'turn') {
+    statusEl.innerHTML = `<b>Paused</b> — waiting for ${escapeHtml([...holdSeats].map(pname).join(' and '))} to reconnect. (Menu → Online game to replace them with a bot.)`;
+    return;
+  }
+  if (guestHold) { statusEl.innerHTML = `<b>Paused.</b> ${escapeHtml(guestHold)}`; return; }
   if (s.lastCall && s.phase === 'turn') {
     statusEl.innerHTML = `<b>Last call!</b> ${escapeHtml(pname(s.lastCall.player))} discarded a wild as ${!ui.spectate && s.lastCall.player === ui.human ? 'your' : 'their'} last card — anyone can still call Rummy on it.`;
     return;
@@ -183,8 +216,8 @@ function updateButtons(): void {
   }
   btnSort.textContent = 'Sort: ' + (ui.sort === 'custom' ? 'mine' : ui.sort);
   if (s.phase === 'roundOver') {
-    btnMeld.textContent = s.gameWinner !== null ? 'Results' : 'Next round';
-    btnMeld.disabled = ui.dealing;
+    btnMeld.textContent = role === 'guest' ? 'Round over' : s.gameWinner !== null ? 'Results' : 'Next round';
+    btnMeld.disabled = ui.dealing || (role === 'guest' && s.gameWinner === null);
     btnDiscard.hidden = true;
     btnClear.hidden = true;
     btnRummy.hidden = true;
@@ -282,6 +315,8 @@ async function playDeal(): Promise<void> {
   }
   await sleep((skipped ? 150 : 700) * mul);
   if (tok !== botToken) return;
+  if (role === 'guest' && heldView) { const h = heldView; heldView = null; applyView(h.v, h.deal); return; }
+  flushRemote();
   next();
 }
 
@@ -293,15 +328,16 @@ function next(): void {
     window.setTimeout(() => { if (state && state.phase === 'roundOver' && !roundModalDismissed) showRoundSummary(); }, 1200 * speedMul());
     return;
   }
+  if (role === 'guest') return; // the host drives bots and timers
   if (isBotSeat(state.turn)) void botLoop(++botToken);
 }
 
 async function botLoop(tok: number): Promise<void> {
   while (tok === botToken && state && state.phase === 'turn' && !state.lastCall && isBotSeat(state.turn) && !ui.dealing) {
     refresh();
-    while (paused && tok === botToken) await sleep(120);
+    while (holdNow() && tok === botToken) await sleep(120);
     await sleep(420 * speedMul());
-    while (paused && tok === botToken) await sleep(120);
+    while (holdNow() && tok === botToken) await sleep(120);
     while (Date.now() < pauseUntil && tok === botToken) await sleep(60);
     if (tok !== botToken || !state) return;
     const a = botNextAction(state);
@@ -318,9 +354,14 @@ async function botLoop(tok: number): Promise<void> {
   next();
 }
 
+function perform(a: Action): Result {
+  if (role === 'guest') { guestSes?.sendAction(a); return { ok: true }; }
+  return applyAction(state!, a);
+}
+
 function act(a: Action): boolean {
   if (!state) return false;
-  const res = applyAction(state, a);
+  const res = perform(a);
   if (!res.ok) { toast(res.error, true); return false; }
   ui.selected.clear();
   pendingTake = null;
@@ -365,6 +406,7 @@ let lastCallTimer: number | undefined;
 /** The final-discard wild gives everyone a few seconds to call Rummy before the round ends. */
 function scheduleLastCall(): void {
   const s = state;
+  if (role === 'guest') return;
   if (!s || !s.lastCall || s.phase !== 'turn' || ui.dealing) {
     if (lastCallTimer !== undefined && (!s || !s.lastCall)) { window.clearTimeout(lastCallTimer); lastCallTimer = undefined; }
     return;
@@ -373,7 +415,7 @@ function scheduleLastCall(): void {
   const fire = (): void => {
     lastCallTimer = undefined;
     if (!state || !state.lastCall) return;
-    if (paused) { lastCallTimer = window.setTimeout(fire, 250); return; }
+    if (holdNow()) { lastCallTimer = window.setTimeout(fire, 250); return; }
     applyAction(state, { type: 'endLastCall' });
     save();
     refresh();
@@ -392,6 +434,11 @@ function clearRummyTimers(): void {
 
 function doRummy(player: number, o: RummyOption): boolean {
   if (!state) return false;
+  if (role === 'guest') {
+    guestSes?.sendAction({ type: 'rummy', player: ui.human, cardId: o.cardId, meldId: o.meldId, optionKey: o.optionKey });
+    toast('Rummy! …');
+    return true;
+  }
   const wasLastCall = !!state.lastCall;
   const res = applyAction(state, { type: 'rummy', player, cardId: o.cardId, meldId: o.meldId, optionKey: o.optionKey });
   if (!res.ok) { toast(res.error, true); refresh(); return false; }
@@ -423,6 +470,7 @@ function announceRummy(ro: RummyOption[]): void {
 /** Give each bot a randomised reaction time (and, on Easy, a chance to miss it entirely). */
 function scanBotRummy(): void {
   const s = state;
+  if (role === 'guest') return;
   if (!s || s.phase !== 'turn' || ui.dealing) { clearRummyTimers(); return; }
   s.config.players.forEach((pc, i) => {
     if (pc.kind !== 'bot') return;
@@ -441,7 +489,7 @@ function scanBotRummy(): void {
     const delay = (lo + Math.random() * (hi - lo)) * speedMul();
     const fire = (): void => {
       rummyTimers.delete(i);
-      if (paused) { rummyTimers.set(i, window.setTimeout(fire, 250)); return; }
+      if (holdNow()) { rummyTimers.set(i, window.setTimeout(fire, 250)); return; }
       if (!state || state.phase !== 'turn' || ui.dealing) return;
       const a = botRummyAction(state, i);
       if (!a || a.type !== 'rummy') return;
@@ -727,7 +775,7 @@ tableEl.addEventListener('pointerleave', () => { if (ui.hoverFrom !== null) { ui
 
 btnMeld.onclick = () => {
   if (!state) return;
-  if (state.phase === 'roundOver') { if (state.gameWinner !== null) showRoundSummary(); else nextRound(); return; }
+  if (state.phase === 'roundOver') { if (state.gameWinner !== null || role === 'guest') showRoundSummary(); else nextRound(); return; }
   layDown();
 };
 btnDiscard.onclick = discardSelected;
@@ -761,10 +809,10 @@ new ResizeObserver(() => {
 
 // ---------------------------------------------------------------- game flow
 function nextRound(): void {
-  if (!state) return;
+  if (!state || role === 'guest') return;
   hideModal();
   startRound(state);
-  save();
+  save({ deal: true });
   void playDeal();
 }
 
@@ -784,6 +832,10 @@ function startNewGame(cfg: Config): void {
 
 function resume(s: GameState): void {
   hideModal();
+  { // a saved online game becomes a solo game: only the first human stays human
+    const first = s.config.players.findIndex((p) => p.kind === 'human');
+    s.config.players.forEach((p, i) => { if (p.kind === 'human' && i !== first) p.kind = 'bot'; });
+  }
   clearRummyTimers();
   botToken++;
   state = s;
@@ -825,7 +877,7 @@ function showRoundSummary(): void {
     <p class="sub">Dealer next: ${escapeHtml(pname((s.dealer + 1) % s.config.players.length))}${s.config.goal === 0 ? ' · Many Points mode: your totals are saved automatically.' : ''}</p>
     <div class="foot">
       <button id="mPeek" class="ghostbtn">Look at the table</button>
-      ${gw !== null ? '<button id="mNew">New game</button><button id="mKeep" class="primary">Keep playing (Many Points)</button>' : '<button id="mNext" class="primary">Deal next round</button>'}
+      ${role === 'guest' ? '<span class="sub">Waiting for the host to continue…</span>' : gw !== null ? '<button id="mNew">New game</button><button id="mKeep" class="primary">Keep playing (Many Points)</button>' : '<button id="mNext" class="primary">Deal next round</button>'}
     </div>`);
   sh.querySelector<HTMLElement>('#mPeek')!.onclick = () => { roundModalDismissed = true; hideModal(); refresh(); };
   sh.querySelector<HTMLElement>('#mNext')?.addEventListener('click', nextRound);
@@ -839,10 +891,11 @@ function showMenu(): void {
     <div class="menu">
       ${hasGame ? '<button id="mResume" class="primary">Back to the game</button>' : ''}
       ${!hasGame && loadSave() ? '<button id="mContinue" class="primary">Continue saved game</button>' : ''}
-      <button id="mNew">New game…</button>
+      ${role === 'solo' ? '<button id="mNew">New game…</button>' : ''}
+      <button id="mOnline">${role === 'solo' ? 'Play online…' : 'Online game…'}</button>
       <button id="mRules">How to play</button>
       <button id="mExport" ${hasGame ? '' : 'disabled'}>Export save file</button>
-      <button id="mImport">Import save file</button>
+      ${role === 'solo' ? '<button id="mImport">Import save file</button>' : ''}
     </div>
     <div class="row" style="margin-top:14px"><label>Animation speed</label>
       <select id="mSpeed"><option value="fast">Fast</option><option value="normal">Normal</option><option value="slow">Slow</option></select></div>
@@ -853,7 +906,9 @@ function showMenu(): void {
   speed.onchange = () => { prefs.speed = speed.value as Prefs['speed']; savePrefs(); if (state) refresh(); };
   sh.querySelector<HTMLElement>('#mResume')?.addEventListener('click', () => { hideModal(); if (state?.phase === 'roundOver' && !roundModalDismissed) showRoundSummary(); });
   sh.querySelector<HTMLElement>('#mContinue')?.addEventListener('click', () => { const s = loadSave(); if (s) resume(s); });
-  sh.querySelector<HTMLElement>('#mNew')!.onclick = () => showSettings();
+  const mNew = sh.querySelector<HTMLElement>('#mNew');
+  if (mNew) mNew.onclick = () => showSettings();
+  sh.querySelector<HTMLElement>('#mOnline')!.onclick = () => (role === 'solo' ? showOnline() : showOnlineStatus());
   sh.querySelector<HTMLElement>('#mRules')!.onclick = () => showRules();
   sh.querySelector<HTMLElement>('#mExport')!.onclick = () => {
     if (!state) return;
@@ -865,7 +920,8 @@ function showMenu(): void {
     URL.revokeObjectURL(a.href);
   };
   const file = sh.querySelector<HTMLInputElement>('#mFile')!;
-  sh.querySelector<HTMLElement>('#mImport')!.onclick = () => file.click();
+  const mImport = sh.querySelector<HTMLElement>('#mImport');
+  if (mImport) mImport.onclick = () => file.click();
   file.onchange = async () => {
     const f = file.files?.[0];
     if (!f) return;
@@ -949,6 +1005,305 @@ function showSettings(): void {
   };
 }
 
+
+// ---------------------------------------------------------------- online play
+const transportKind = (): TransportKind => (new URLSearchParams(location.search).get('net') === 'local' ? 'local' : 'peer');
+function lsGet(k: string): string | null { try { return localStorage.getItem(k); } catch { return null; } }
+function lsSet(k: string, v: string): void { try { localStorage.setItem(k, v); } catch { /* storage blocked */ } }
+/** Identifies this tab so a dropped player can reclaim their seat. */
+function myToken(): string {
+  try {
+    let t = sessionStorage.getItem('brummy.token');
+    if (!t) { t = Math.random().toString(36).slice(2) + Date.now().toString(36); sessionStorage.setItem('brummy.token', t); }
+    return t;
+  } catch { return Math.random().toString(36).slice(2); }
+}
+const savedName = (): string => lsGet('brummy.name') ?? '';
+
+function showOnline(): void {
+  const sh = showModal(`<h2>Play online</h2>
+    <p class="sub">Friends join with a short room code. The host's browser runs the game, so the host needs to stay connected.</p>
+    <div class="menu"><button id="oHost" class="primary">Host a game</button><button id="oJoin">Join a game</button><button id="oBack" class="ghostbtn">Back</button></div>`);
+  sh.querySelector<HTMLElement>('#oHost')!.onclick = () => showHostForm();
+  sh.querySelector<HTMLElement>('#oJoin')!.onclick = () => showJoinForm();
+  sh.querySelector<HTMLElement>('#oBack')!.onclick = () => showMenu();
+}
+
+function showHostForm(error = ''): void {
+  const sh = showModal(`<h2>Host a game</h2>
+    ${error ? `<p class="err">${escapeHtml(error)}</p>` : ''}
+    <div class="row"><label>Your name</label><input id="oName" maxlength="14" value="${escapeHtml(savedName())}" placeholder="Your name"></div>
+    <div class="foot"><button id="oBack" class="ghostbtn">Back</button><button id="oCreate" class="primary">Create room</button></div>`);
+  sh.querySelector<HTMLElement>('#oBack')!.onclick = () => showOnline();
+  sh.querySelector<HTMLElement>('#oCreate')!.onclick = async () => {
+    const name = cleanName(sh.querySelector<HTMLInputElement>('#oName')!.value, []);
+    lsSet('brummy.name', name);
+    showModal('<h2>Creating your room…</h2><p class="sub">Contacting the matchmaking server.</p>');
+    try {
+      const ep = await hostEndpoint(transportKind());
+      hostSes = new HostSession(ep, name, hostHooks());
+      renderHostLobby();
+    } catch (e) { showHostForm((e as Error).message); }
+  };
+}
+
+const lobbySettings = { seats: 0, level: 'normal', goal: 500 };
+
+function renderHostLobby(): void {
+  const h = hostSes;
+  if (!h || h.started) return;
+  const humans = 1 + h.guests.length;
+  const seats = Math.min(6, Math.max(lobbySettings.seats || 3, humans, 2));
+  const rows = [`<li><b>${escapeHtml(h.hostName)}</b> <span class="sub">(host)</span></li>`]
+    .concat(h.guests.map((g) => `<li>${escapeHtml(g.name)}${g.connected ? '' : ' <span class="sub">(reconnecting…)</span>'}</li>`))
+    .join('');
+  const sh = showModal(`<h2>Your room</h2>
+    <div class="roomcode" id="oCode">${h.code}</div>
+    <p class="sub" style="text-align:center">Friends choose “Join a game” and type this code.</p>
+    <ul class="plist">${rows}</ul>
+    <div class="row"><label>Table size</label><select id="oSeats">${[2, 3, 4, 5, 6].map((n) => `<option value="${n}" ${n === seats ? 'selected' : ''} ${n < humans ? 'disabled' : ''}>${n} players</option>`).join('')}</select></div>
+    <div class="row"><label>Bots fill empty seats</label><select id="oLevel">${['easy', 'normal', 'hard', 'mixed'].map((l) => `<option value="${l}" ${l === lobbySettings.level ? 'selected' : ''}>${l[0].toUpperCase() + l.slice(1)}</option>`).join('')}</select></div>
+    <div class="row"><label>Goal points <span class="sub">(0 = endless)</span></label><input id="oGoal" type="number" min="0" step="50" value="${lobbySettings.goal}" style="width:90px"></div>
+    <div class="foot"><button id="oClose" class="ghostbtn">Close room</button><button id="oStart" class="primary" ${h.guests.length ? '' : 'disabled'}>${h.guests.length ? 'Start game' : 'Waiting for friends…'}</button></div>`);
+  const sync = () => {
+    lobbySettings.seats = Number(sh.querySelector<HTMLSelectElement>('#oSeats')!.value);
+    lobbySettings.level = sh.querySelector<HTMLSelectElement>('#oLevel')!.value;
+    lobbySettings.goal = Math.max(0, Number(sh.querySelector<HTMLInputElement>('#oGoal')!.value) || 0);
+  };
+  for (const id of ['#oSeats', '#oLevel', '#oGoal']) sh.querySelector<HTMLElement>(id)!.onchange = sync;
+  sh.querySelector<HTMLElement>('#oClose')!.onclick = () => { h.close(); hostSes = null; showOnline(); };
+  sh.querySelector<HTMLElement>('#oStart')!.onclick = () => {
+    sync();
+    startOnlineGame(buildOnlineConfig(h, Math.min(6, Math.max(lobbySettings.seats, humans, 2))));
+  };
+}
+
+function buildOnlineConfig(h: HostSession, seats: number): Config {
+  const cfg = defaultConfig();
+  cfg.goal = lobbySettings.goal;
+  const names = [h.hostName, ...h.guests.map((g) => g.name)];
+  cfg.players = names.map((name, i) => ({ name, kind: 'human' as const, level: 'normal' as Level, color: PLAYER_COLORS[i] }));
+  const pick = (): Level => (lobbySettings.level === 'mixed' ? (['easy', 'normal', 'hard'] as Level[])[Math.floor(Math.random() * 3)] : (lobbySettings.level as Level));
+  let b = 0;
+  while (cfg.players.length < seats) {
+    const name = cleanName(BOT_NAMES[b++ % BOT_NAMES.length], cfg.players.map((p) => p.name));
+    cfg.players.push({ name, kind: 'bot', level: pick(), color: PLAYER_COLORS[cfg.players.length] });
+  }
+  return cfg;
+}
+
+function startOnlineGame(cfg: Config): void {
+  const h = hostSes;
+  if (!h) return;
+  h.start();
+  role = 'host';
+  hideModal();
+  botToken++;
+  clearRummyTimers();
+  state = newGame(cfg, (Date.now() ^ (Math.random() * 0x7fffffff)) | 0);
+  ui.human = 0;
+  ui.spectate = false;
+  ui.showHands = false;
+  paused = false;
+  viewKeys = null;
+  holdSeats.clear();
+  replacedSeats.clear();
+  remoteQueue.length = 0;
+  save({ deal: true });
+  void playDeal();
+}
+
+// ---- host: guests come and go
+function hostHooks(): HostHooks {
+  return {
+    onLobby: () => renderHostLobby(),
+    onAction: (seat, a) => onRemoteAction(seat, a),
+    onDisconnect: (g) => {
+      if (role !== 'host' || !state) return;
+      holdSeats.add(g.seat);
+      hostSes?.sendHold(holdText());
+      refresh();
+      showHostHold();
+    },
+    onRejoin: (g) => {
+      if (role !== 'host' || !state || !hostSes) return;
+      if (replacedSeats.has(g.seat)) { replacedSeats.delete(g.seat); state.config.players[g.seat].kind = 'human'; }
+      holdSeats.delete(g.seat);
+      hostSes.sendView(g, viewFor(state, g.seat, hostSes.perm));
+      hostSes.sendHold(holdSeats.size ? holdText() : null);
+      if (!holdSeats.size && holdModalOpen) { holdModalOpen = false; hideModal(); }
+      toast(`${g.name} reconnected.`);
+      refresh();
+      next();
+    },
+    onChat: () => { /* chat arrives in a later step */ },
+  };
+}
+
+let holdModalOpen = false;
+const holdText = (): string => `${[...holdSeats].map(pname).join(' and ')} disconnected. Waiting for the host to decide…`;
+
+function replaceWithBot(seat: number): void {
+  if (!state || role !== 'host') return;
+  const pc = state.config.players[seat];
+  pc.kind = 'bot';
+  pc.level = 'normal';
+  replacedSeats.add(seat);
+  holdSeats.delete(seat);
+  hostSes?.sendHold(holdSeats.size ? holdText() : null);
+  toast(`${pc.name} is now a bot.`);
+  if (!holdSeats.size && holdModalOpen) { holdModalOpen = false; hideModal(); }
+  refresh();
+  next();
+}
+
+function showHostHold(): void {
+  if (!holdSeats.size || !state) return;
+  const rows = [...holdSeats].map((s) => `<button data-bot="${s}">Replace ${escapeHtml(pname(s))} with a bot</button>`).join('');
+  const sh = showModal(`<h2>Player disconnected</h2>
+    <p>${escapeHtml(holdText().replace(' Waiting for the host to decide…', ''))} The table is paused.</p>
+    <p class="sub">If they come back with the same browser tab they'll get their seat back. Or let a bot take over now.</p>
+    <div class="menu">${rows}<button id="hWait" class="ghostbtn">Keep waiting</button></div>`);
+  holdModalOpen = true;
+  sh.querySelectorAll<HTMLElement>('[data-bot]').forEach((b) => { b.onclick = () => replaceWithBot(Number(b.dataset.bot)); });
+  sh.querySelector<HTMLElement>('#hWait')!.onclick = () => { holdModalOpen = false; hideModal(); };
+}
+
+function onRemoteAction(seat: number, a: Action): void {
+  if (role !== 'host' || !state) return;
+  if (a.type === 'endLastCall') return; // only the host's timer ends a last call
+  if (holdSeats.size) { hostSes?.sendError(seat, 'The table is paused while a player reconnects.'); return; }
+  if ('player' in a) (a as { player: number }).player = seat; // the connection decides who is acting
+  if (ui.dealing) { remoteQueue.push([seat, a]); return; }
+  applyRemote(seat, a);
+}
+
+function applyRemote(seat: number, a: Action): void {
+  if (!state) return;
+  const res = applyAction(state, a);
+  if (!res.ok) { hostSes?.sendError(seat, res.error); return; }
+  if (a.type === 'rummy') { pauseUntil = Date.now() + 900 * speedMul(); toast(`${pname(seat)} called Rummy!`); }
+  save();
+  refresh();
+  next();
+}
+
+function flushRemote(): void {
+  while (remoteQueue.length) { const [s, a] = remoteQueue.shift()!; applyRemote(s, a); }
+}
+
+// ---- guest: joining and following the host's views
+function showJoinForm(error = '', code = '', name = savedName()): void {
+  const sh = showModal(`<h2>Join a game</h2>
+    ${error ? `<p class="err">${escapeHtml(error)}</p>` : ''}
+    <div class="row"><label>Room code</label><input id="oCodeIn" maxlength="8" value="${escapeHtml(code)}" placeholder="ABCDE" style="text-transform:uppercase;width:120px"></div>
+    <div class="row"><label>Your name</label><input id="oName" maxlength="14" value="${escapeHtml(name)}" placeholder="Your name"></div>
+    <div class="foot"><button id="oBack" class="ghostbtn">Back</button><button id="oGo" class="primary">Join</button></div>`);
+  sh.querySelector<HTMLElement>('#oBack')!.onclick = () => showOnline();
+  sh.querySelector<HTMLElement>('#oGo')!.onclick = () => {
+    const c = normalizeCode(sh.querySelector<HTMLInputElement>('#oCodeIn')!.value);
+    const n = sh.querySelector<HTMLInputElement>('#oName')!.value.trim();
+    if (c.length < 4) { showJoinForm('Type the room code the host gave you.', c, n); return; }
+    lsSet('brummy.name', n);
+    void joinGame(c, n);
+  };
+}
+
+let guestLobbyOpen = false;
+async function joinGame(code: string, name: string): Promise<void> {
+  showModal('<h2>Connecting…</h2><p class="sub">Looking for that room.</p>');
+  try {
+    guestSes = await GuestSession.connect(transportKind(), code, name, myToken(), {
+      onLobby: (l) => renderGuestLobby(l),
+      onView: (v, deal) => applyView(v, deal),
+      onError: (m) => toast(m, true),
+      onHold: (text) => {
+        guestHold = text;
+        if (text) { showModal(`<h2>Please wait</h2><p>${escapeHtml(text)}</p>`); holdModalOpen = true; }
+        else if (holdModalOpen) { holdModalOpen = false; hideModal(); }
+        refresh();
+      },
+      onChat: () => { /* chat arrives in a later step */ },
+      onClosed: (reason) => {
+        const sh = showModal(`<h2>Disconnected</h2><p>${escapeHtml(reason)}</p><div class="foot"><button class="primary" id="dOk">OK</button></div>`);
+        sh.querySelector<HTMLElement>('#dOk')!.onclick = () => location.reload();
+      },
+    });
+  } catch (e) { showJoinForm((e as Error).message, code, name); return; }
+  botToken++;
+  clearRummyTimers();
+  role = 'guest';
+}
+
+function renderGuestLobby(l: LobbyInfo): void {
+  if (state && role === 'guest' && viewKeys) return; // already in the game
+  guestLobbyOpen = true;
+  const rows = [`<li><b>${escapeHtml(l.hostName)}</b> <span class="sub">(host)</span></li>`]
+    .concat(l.players.map((p, i) => `<li>${escapeHtml(p.name)}${i === l.you ? ' <span class="sub">(you)</span>' : ''}</li>`)).join('');
+  const sh = showModal(`<h2>${l.started ? 'Starting…' : 'Waiting for the host'}</h2><ul class="plist">${rows}</ul>
+    <p class="sub">The game begins when the host presses Start.</p>
+    <div class="foot"><button id="oLeave" class="ghostbtn">Leave</button></div>`);
+  sh.querySelector<HTMLElement>('#oLeave')!.onclick = () => { guestSes?.leave(); location.reload(); };
+}
+
+function applyView(v: PlayerView, deal: boolean): void {
+  if (ui.dealing) { heldView = { v, deal }; return; } // let the deal animation finish first
+  const prev = state;
+  const sameRound = !!prev && viewKeys !== null && prev.round === v.state.round && !deal;
+  state = v.state;
+  viewKeys = { keys: v.keys, keyBase: v.keyBase };
+  ui.human = v.seat;
+  ui.spectate = false;
+  ui.showHands = false;
+  if (guestLobbyOpen) { guestLobbyOpen = false; hideModal(); }
+  if (sameRound && prev) {
+    for (const line of state.log.slice(prev.log.length).filter((l) => /Rummy|floating|Last call|swapped/.test(l)).slice(-2)) toast(line);
+  }
+  if (deal) { roundModalDismissed = false; hideModal(); void playDeal(); return; }
+  if (!sameRound) { resetOrder(true); ui.dealing = false; ui.reveal = new Set(); }
+  refresh();
+  next();
+}
+
+// ---- status / leaving
+function showOnlineStatus(): void {
+  if (role === 'guest') {
+    const sh = showModal(`<h2>Online game</h2><p class="sub">You are connected to the host's table.</p>
+      <div class="foot"><button id="oBack" class="ghostbtn">Back</button><button id="oLeave">Leave game</button></div>`);
+    sh.querySelector<HTMLElement>('#oBack')!.onclick = () => showMenu();
+    sh.querySelector<HTMLElement>('#oLeave')!.onclick = () => { guestSes?.leave(); location.reload(); };
+    return;
+  }
+  const h = hostSes;
+  if (!h || !state) return;
+  const rows = state.config.players.map((p, i) => {
+    const g = h.guestAt(i);
+    const status = i === 0 ? 'host' : p.kind === 'bot' ? (replacedSeats.has(i) ? 'bot (replaced a player)' : 'bot') : g?.connected ? 'connected' : 'disconnected';
+    return `<li>${escapeHtml(p.name)} <span class="sub">— ${status}</span>${holdSeats.has(i) ? ` <button data-bot="${i}">Replace with bot</button>` : ''}</li>`;
+  }).join('');
+  const sh = showModal(`<h2>Online game</h2><div class="roomcode">${h.code}</div><ul class="plist">${rows}</ul>
+    <div class="foot"><button id="oBack" class="ghostbtn">Back</button><button id="oEnd">End online game</button></div>`);
+  sh.querySelectorAll<HTMLElement>('[data-bot]').forEach((b) => { b.onclick = () => { replaceWithBot(Number(b.dataset.bot)); showOnlineStatus(); }; });
+  sh.querySelector<HTMLElement>('#oBack')!.onclick = () => showMenu();
+  sh.querySelector<HTMLElement>('#oEnd')!.onclick = () => endOnline();
+}
+
+/** The host ends the online session; everyone else is disconnected and bots take the other seats. */
+function endOnline(): void {
+  if (role !== 'host' || !state) return;
+  hostSes?.close();
+  hostSes = null;
+  role = 'solo';
+  state.config.players.forEach((p, i) => { if (i !== 0 && p.kind === 'human') p.kind = 'bot'; });
+  holdSeats.clear();
+  replacedSeats.clear();
+  remoteQueue.length = 0;
+  hideModal();
+  save();
+  refresh();
+  next();
+}
+
 // ---------------------------------------------------------------- boot
 window.requestAnimationFrame(() => {
   const saved = loadSave();
@@ -962,4 +1317,4 @@ window.requestAnimationFrame(() => {
 });
 
 // handy for debugging from the console
-(window as unknown as { brummy: unknown }).brummy = { get state() { return state; }, isWildCard, enumeratePlays, refresh: () => refresh() };
+(window as unknown as { brummy: unknown }).brummy = { get state() { return state; }, get role() { return role; }, get hold() { return [...holdSeats]; }, isWildCard, enumeratePlays, refresh: () => refresh() };

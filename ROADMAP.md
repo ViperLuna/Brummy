@@ -24,7 +24,7 @@ Engine is pure and JSON-serializable (`src/engine`), UI is in `src/ui`. Tests: `
 - Bots currently look only 1 (Easy) / 4 (Normal) / 7 (Hard) cards deep into the fan, so deep fan cards are never taken.
 
 ## Done
-Rules engine, 3-level bots, animated table, settings, rules page, autosave/export/import, Rummy calls, mobile pan/pinch/zoom + tap-to-focus + shrink button, hand pinned at bottom, drag-to-rearrange hand, **Watch mode** (all-bot games, pause, show hands, click-to-continue), **animated deal** (deck sits at the dealer's seat; each player's face-up card lands, short pause, then their cards; dealer's last card flips to reveal the wild; then the draw pile slides to its spot and the top card is drawn and turned up as the discard; skippable via button or Esc/Space/Enter).
+Rules engine, 3-level bots, animated table, settings, rules page, autosave/export/import, Rummy calls, mobile pan/pinch/zoom + tap-to-focus + shrink button, hand pinned at bottom, drag-to-rearrange hand, **Watch mode** (all-bot games, pause, show hands, click-to-continue), **online multiplayer core** (room codes via PeerJS, lobby, host-authoritative with private per-seat views, disconnect popup with replace-with-bot / rejoin by tab; verified with two browser pages over a same-browser transport), **animated deal** (deck sits at the dealer's seat; each player's face-up card lands, short pause, then their cards; dealer's last card flips to reveal the wild; then the draw pile slides to its spot and the top card is drawn and turned up as the discard; skippable via button or Esc/Space/Enter).
 
 ## Multiplayer design (agreed with Viper)
 - **Room codes + lobby.** Host creates a room (short code), friends join by code + name and sit in a lobby until the host presses Start. Empty seats can be filled with bots. Free public PeerJS broker for the handshake (some strict networks may need a relay; manual-code fallback maybe later).
@@ -34,6 +34,7 @@ Rules engine, 3-level bots, animated table, settings, rules page, autosave/expor
 - **Testing.** Transport is an interface: PeerJS for real play, BroadcastChannel for same-browser tabs (testable here). The public PeerJS handshake can only be verified by Viper on real devices.
 - **Chat (requested):** a chat button opens a small text box; sent messages show as a speech bubble in that player's play area, the bubble sits over that player's hand (not the play area) and tapping it dismisses it; a chat icon in the corner toggles a scrolling log of what people said. Host relays messages (`chat` message type) so every client sees them.
 - **Turn timer (requested, details TBD):** an optional per-player timer so nobody stalls the table. Open questions: per-turn countdown vs a total "chess clock" bank; what happens at zero (auto-play draw+discard, or a bot takes that turn).
+- **Status:** steps 1-5 below are built. Not built yet: chat, turn timer. Untested by me: the real PeerJS public broker (sandbox blocks it) — Viper to try on two real devices. Online games are not autosaved over the solo save.
 - **Build order:** (1) pure per-seat view redaction + tests, (2) renderer keyed by stable card keys so cards keep animating when they flip between hidden/known, (3) transport + host/guest controller, (4) lobby UI, (5) disconnect popups, (6) polish/testing.
 
 ## Wanted next
