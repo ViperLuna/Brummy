@@ -1,5 +1,6 @@
 import { cardPoints, cardRank, cardSuit, cyc, isWildCard, nextRandom } from './cards';
 import { applyAction, canTakeDiscard, rummyOptions, swapOptions } from './game';
+import { layoffOptions } from './melds';
 import { enumeratePlays } from './plays';
 import type { Action, GameState, Level } from './types';
 
@@ -45,17 +46,41 @@ function synergy(s: GameState, p: number, id: number): number {
   return sc;
 }
 
-function chooseDiscard(s: GameState, p: number, rng: Rng, noise: number): number {
+/**
+ * Points an opponent would pick up by calling Rummy on this card once it lands in the
+ * discard fan (0 if it can't be laid on any play right now).
+ */
+function rummyRisk(s: GameState, id: number): number {
+  const fits = s.melds.some((m) => layoffOptions(m, [id], s.wildRank, s.config).length > 0);
+  return fits ? cardPoints(id, s.wildRank, s.config.points) : 0;
+}
+
+/** How much a bot of this level cares about feeding opponents a Rummy. */
+function rummyCare(level: Level, rng: Rng): number {
+  if (level === 'hard') return 1;
+  if (level === 'normal') return nextRandom(rng) < 0.7 ? 0.5 : 0; // usually notices, sometimes doesn't
+  return 0; // easy bots hand out gifts
+}
+
+function chooseDiscard(s: GameState, p: number, rng: Rng, noise: number, level: Level): number {
   const hand = s.hands[p];
   // Rules: the single card just taken from the discards can't go straight back (unless it's all we hold).
   const legal = hand.filter((id) => !(id === s.pickedTop && hand.length > 1));
   const pool = legal.filter((id) => !isWildCard(id, s.wildRank));
-  const cands = pool.length ? pool : legal;
+  let cands = pool.length ? pool : legal;
+  if (level === 'hard') {
+    // Hard bots never feed a Rummy while any safe card is available.
+    const safe = cands.filter((id) => rummyRisk(s, id) === 0);
+    if (safe.length) cands = safe;
+  }
+  const care = rummyCare(level, rng);
   let best = cands[0];
   let bestScore = -Infinity;
   for (const id of cands) {
     const wild = isWildCard(id, s.wildRank) ? 1000 : 0;
-    const sc = cardPoints(id, s.wildRank, s.config.points) - synergy(s, p, id) * 7 + nextRandom(rng) * noise - wild;
+    const risk = care > 0 ? rummyRisk(s, id) : 0;
+    const sc = cardPoints(id, s.wildRank, s.config.points) - synergy(s, p, id) * 7 + nextRandom(rng) * noise - wild
+      - (risk > 0 ? care * (risk * 1.5 + 12) : 0);
     if (sc > bestScore) { bestScore = sc; best = id; }
   }
   return best;
@@ -73,7 +98,7 @@ function simulate(s0: GameState, p: number, level: Level, rng: Rng, noise: numbe
     if (s.mustPlay !== null) plays = plays.filter((x) => x.cardIds.includes(s.mustPlay!));
     if (s.mustPlay === null && plays.length && nextRandom(rng) < stopChance) plays = [];
     if (!plays.length) {
-      const a: Action = { type: 'discard', player: p, cardId: chooseDiscard(s, p, rng, noise) };
+      const a: Action = { type: 'discard', player: p, cardId: chooseDiscard(s, p, rng, noise, level) };
       actions.push(a);
       applyAction(s, a);
       break;
@@ -99,7 +124,13 @@ function simulate(s0: GameState, p: number, level: Level, rng: Rng, noise: numbe
       break;
     }
   }
-  return { actions, value: evaluate(s, p) };
+  let value = evaluate(s, p);
+  const lastA = actions[actions.length - 1];
+  if (lastA?.type === 'discard' && s.phase === 'turn') {
+    const care = rummyCare(level, rng);
+    if (care > 0) value -= care * rummyRisk(s, lastA.cardId);
+  }
+  return { actions, value };
 }
 
 function runs(level: Level): { n: number; noise: number } {
@@ -163,10 +194,19 @@ export function botNextAction(s: GameState): Action | null {
 export function botRummyAction(s: GameState, p: number): Action | null {
   const opts = rummyOptions(s, p);
   if (!opts.length) return null;
+  const hard = s.config.players[p].level === 'hard';
   let best = opts[0];
-  let bestPts = -1;
+  let bestPts = -Infinity;
   for (const o of opts) {
-    const pts = cardPoints(o.cardId, s.wildRank, s.config.points);
+    let pts = cardPoints(o.cardId, s.wildRank, s.config.points);
+    if (hard) {
+      // Prefer the spot that leaves the best follow-up play for the cards still in hand.
+      const c = structuredClone(s);
+      if (applyAction(c, { type: 'rummy', player: p, cardId: o.cardId, meldId: o.meldId, optionKey: o.optionKey }).ok) {
+        const plays = enumeratePlays(c.melds, c.hands[p], c.wildRank, c.config);
+        pts += 0.5 * plays.reduce((m, x) => Math.max(m, x.points), 0);
+      }
+    }
     if (pts > bestPts) { bestPts = pts; best = o; }
   }
   return { type: 'rummy', player: p, cardId: best.cardId, meldId: best.meldId, optionKey: best.optionKey };

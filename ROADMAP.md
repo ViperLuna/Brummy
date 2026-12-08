@@ -27,6 +27,11 @@ Rules engine, 3-level bots, animated table, settings, rules page, autosave/expor
 3. Optional "Draw first!" nudge (offered, unconfirmed).
 4. Tighten bot discard-pickup evaluation (offered).
 
+## Bot Rummy behavior
+- Calling: all levels call whenever legal. Easy is slow and misses ~35%; Normal/Hard are faster. Hard also picks the placement that leaves the best follow-up play for its hand.
+- Discarding: Hard never discards a card that would be an instant Rummy for others if a safe card exists. Normal usually avoids it (soft penalty, ~70% aware). Easy ignores it.
+- Note: a risky discard is usually a card the bot could have laid itself, so most Rummies come from melds laid *after* a discard. Predicting those (e.g. guessing opponents' next melds) is a possible future step for Hard.
+
 ## Known limits
 - Live site could not be loaded from the sandbox; real-phone pinch is untested.
 - Animation feel can't be judged from screenshots.
