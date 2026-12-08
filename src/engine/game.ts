@@ -303,7 +303,8 @@ function meldTitle(m: Meld): string {
  */
 /** Fan cards that could be played onto at least one meld on the table right now. */
 export function claimableCards(s: GameState): number[] {
-  return s.discard.filter((cardId) => s.melds.some((m) => layoffOptions(m, [cardId], s.wildRank, s.config).length > 0));
+  // A discarded wild is always callable, even with nothing on the table.
+  return s.discard.filter((cardId) => isWildCard(cardId, s.wildRank) || s.melds.some((m) => layoffOptions(m, [cardId], s.wildRank, s.config).length > 0));
 }
 
 export function rummyOptions(s: GameState, player: number): RummyOption[] {
@@ -321,6 +322,10 @@ export function rummyOptions(s: GameState, player: number): RummyOption[] {
         out.push({ cardId, meldId: m.id, optionKey: o.key, label: `${cardName(cardId)} on ${meldTitle(m)}${side}` });
       }
     }
+    // A wild must be played on a play if any will take it; otherwise the caller keeps it in hand.
+    if (isWildCard(cardId, s.wildRank) && !out.some((o) => o.cardId === cardId) && !s.floating[player]) {
+      out.push({ cardId, meldId: 0, optionKey: 'hand', label: `${cardName(cardId)} into your hand` });
+    }
   }
   return out;
 }
@@ -330,6 +335,14 @@ function callRummy(s: GameState, a: Extract<Action, { type: 'rummy' }>): Result 
   if (!opts.length) {
     if (!s.discard.includes(a.cardId)) return err('Too late — that card is gone.');
     return err("That card can't be called right now.");
+  }
+  if (a.meldId === 0) {
+    // wild with nowhere to go: straight into the caller's hand
+    s.discard.splice(s.discard.indexOf(a.cardId), 1);
+    s.hands[a.player].push(a.cardId);
+    s.last = { type: 'rummy', player: a.player, cardIds: [a.cardId] };
+    s.log.push(`${nm(s, a.player)} called Rummy on the wild ${cardName(a.cardId)} and took it.`);
+    return OK;
   }
   const o = a.optionKey ? opts.find((x) => x.optionKey === a.optionKey) : opts.length === 1 ? opts[0] : undefined;
   if (!o) return err('Front or back of the run? Pick an option.');

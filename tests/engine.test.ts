@@ -401,3 +401,51 @@ describe('Rummy calls', () => {
     expect(applyAction(s, { type: 'rummy', player: 1, cardId: c(6, S), meldId: 1 }).ok).toBe(false);
   });
 });
+
+describe('discarded wilds are always callable', () => {
+  function discardWild(s: GameState, wild = c(WILD, H)) {
+    s.hands[0] = [wild, c(9, S)];
+    s.hands[1] = [c(2, C)];
+    s.hands[2] = [c(3, C)];
+    s.turn = 0; s.turnPhase = 'play';
+    expect(applyAction(s, { type: 'discard', player: 0, cardId: wild }).ok).toBe(true);
+  }
+  it('with nothing on the table, the caller takes the wild into their hand', () => {
+    const s = blank();
+    discardWild(s);
+    const opts = rummyOptions(s, 1);
+    expect(opts).toHaveLength(1);
+    expect(opts[0]).toMatchObject({ cardId: c(WILD, H), meldId: 0, optionKey: 'hand' });
+    expect(applyAction(s, { type: 'rummy', player: 1, cardId: c(WILD, H), meldId: 0, optionKey: 'hand' }).ok).toBe(true);
+    expect(s.hands[1]).toContain(c(WILD, H));
+    expect(s.discard).not.toContain(c(WILD, H));
+  });
+  it('the discarder cannot call their own wild', () => {
+    const s = blank();
+    discardWild(s);
+    expect(rummyOptions(s, 0)).toHaveLength(0);
+  });
+  it('if the only play is a full set of 4, the wild goes to the hand', () => {
+    const s = blank();
+    s.melds = [{ id: 1, kind: 'set', home: 1, rank: 9, suit: -1, start: 0, cards: [c(9, H), c(9, D), c(9, C), c(9, S, 1)].map((id) => ({ id, owner: 1, wild: false })) }];
+    discardWild(s);
+    const opts = rummyOptions(s, 1).filter((o) => o.cardId === c(WILD, H));
+    expect(opts.map((o) => o.meldId)).toEqual([0]);
+  });
+  it('if a play will take it, it must be played there (no keep-in-hand option)', () => {
+    const s = blank();
+    s.melds = [{ id: 1, kind: 'set', home: 1, rank: 9, suit: -1, start: 0, cards: [c(9, H), c(9, D), c(9, C)].map((id) => ({ id, owner: 1, wild: false })) }];
+    discardWild(s);
+    const opts = rummyOptions(s, 1).filter((o) => o.cardId === c(WILD, H));
+    expect(opts.length).toBeGreaterThan(0);
+    expect(opts.every((o) => o.meldId === 1)).toBe(true);
+    expect(applyAction(s, { type: 'rummy', player: 1, cardId: c(WILD, H), meldId: 0, optionKey: 'hand' }).ok).toBe(false);
+  });
+  it('a floating player cannot take a wild into their hand', () => {
+    const s = blank();
+    discardWild(s);
+    s.floating[2] = true;
+    s.hands[2] = [];
+    expect(rummyOptions(s, 2)).toHaveLength(0);
+  });
+});
