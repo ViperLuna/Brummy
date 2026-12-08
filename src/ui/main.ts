@@ -308,8 +308,9 @@ async function playDeal(): Promise<void> {
   roundModalDismissed = false;
   refresh({ allOnPile: true, pileAt: s.dealer });
   btnSkip.hidden = false;
-  await sleep(60);
-  if (tok !== botToken) return;
+  // let every card finish gathering into the dealer's deck before any card is dealt out
+  let skipped = await dealWait(680 * speedMul());
+  if (tok !== botToken) { btnSkip.hidden = true; return; }
 
   // Timeline: for each player, lay their face-up card, pause (the dealer "counts"),
   // then deal that many cards, then move on to the next player.
@@ -336,10 +337,11 @@ async function playDeal(): Promise<void> {
     t += (k > 0 ? (k - 1) * step + flight * 0.6 : 0) + gap;
   }
   const revealAt = t + flight * 0.4;
-  refresh({ delays, holdRest: true, pileAt: s.dealer });
-
-  let skipped = await dealWait(revealAt);
-  if (tok !== botToken) { btnSkip.hidden = true; return; }
+  if (!skipped) {
+    refresh({ delays, holdRest: true, pileAt: s.dealer });
+    skipped = await dealWait(revealAt);
+    if (tok !== botToken) { btnSkip.hidden = true; return; }
+  }
   if (!skipped) {
     ui.reveal.add(wildCard); // flip the dealer's last card: its rank is wild
     refresh({ holdRest: true, pileAt: s.dealer });
