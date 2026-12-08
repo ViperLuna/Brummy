@@ -62,6 +62,7 @@ export const RULES_HTML = `
   <li><b>Tap cards</b> in your hand to select them, then <b>Lay down</b> (for a new run or set), or tap a glowing meld to add to it.</li>
   <li>Tap the <b>draw pile</b> to draw, or a card in the <b>discard fan</b> to take it and everything above it (on touch screens, tap twice to confirm).</li>
   <li>Select one card and press <b>Discard</b> to end your turn.</li>
+  <li><b>Drag a card sideways</b> in your hand to arrange it your way (the Sort button then says "mine"). Sorting and arranging only change <i>your</i> screen; nobody else sees them.</li>
   <li>Glowing green wilds on the table are ones you can swap right now. Tap one.</li>
 </ul>
 `;

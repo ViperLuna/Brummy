@@ -4,7 +4,11 @@ import type { GameState, Meld } from '../engine/types';
 
 export interface UIState {
   selected: Set<number>;
-  sort: 'suit' | 'rank';
+  sort: 'suit' | 'rank' | 'custom';
+  /** the human's own card order (local only, never part of the game state) */
+  customOrder: number[];
+  /** card currently being dragged within the hand, at screen coords */
+  drag: { id: number; x: number; y: number } | null;
   human: number;
   /** while dealing, cards in this set show face-up for everyone */
   reveal: Set<number>;
@@ -54,6 +58,8 @@ export class Scene {
   /** per-player bounding box of everything in their area (world units), used for tap-to-focus */
   areas = new Map<number, Rect>();
   discardX = 0;
+  /** screen-space layout of the human's hand, for working out where a dragged card would land */
+  handLayout = { x0: 0, step: 0, m: 0 };
 
   constructor(
     private table: HTMLElement,
@@ -84,9 +90,21 @@ export class Scene {
   private sortedHand(s: GameState, p: number, ui: UIState): number[] {
     const hand = s.hands[p].slice();
     const w = (id: number) => (isWildCard(id, s.wildRank) ? 0 : 1);
+    if (ui.sort === 'custom') {
+      // your own order; cards you've just drawn join at the right-hand end
+      const pos = new Map(ui.customOrder.map((id, i) => [id, i] as const));
+      const known = hand.filter((id) => pos.has(id)).sort((a, b) => pos.get(a)! - pos.get(b)!);
+      const fresh = hand.filter((id) => !pos.has(id));
+      return [...known, ...fresh];
+    }
     if (ui.sort === 'suit') hand.sort((a, b) => w(a) - w(b) || cardSuit(a) - cardSuit(b) || cardRank(a) - cardRank(b) || a - b);
     else hand.sort((a, b) => w(a) - w(b) || cardRank(a) - cardRank(b) || cardSuit(a) - cardSuit(b) || a - b);
     return hand;
+  }
+
+  /** The human's hand in the order it is currently displayed. */
+  displayedHand(s: GameState, ui: UIState): number[] {
+    return this.sortedHand(s, ui.human, ui);
   }
 
   /** Lay out melds (plus ghost copies for contributors) inside a field rectangle. */
@@ -234,12 +252,16 @@ export class Scene {
       const step = m > 1 ? Math.min(CWs * 0.72, avail / (m - 1)) : 0;
       const x0 = humanHand.x + humanHand.w / 2 - (step * (m - 1)) / 2;
       const baseY = humanHand.y + humanHand.h - CHs / 2 - 12;
+      this.handLayout = { x0, step, m };
       hh.forEach((id, i) => {
         const mid = (m - 1) / 2;
         const sel = ui.selected.has(id);
         const arc = Math.pow((i - mid) / Math.max(1, mid), 2) * 6;
         poses.set(id, { x: x0 + i * step, y: baseY + arc - (sel ? 18 : 0), rot: ((i - mid) / Math.max(1, mid)) * 2.2, scale: 1, z: 400 + i + (sel ? 200 : 0), zone: 'hand:' + h, info: { zone: 'hand', owner: h, index: i }, screen: true });
       });
+      if (ui.drag && hh.includes(ui.drag.id)) {
+        poses.set(ui.drag.id, { x: ui.drag.x, y: ui.drag.y, rot: 0, scale: 1.06, z: 3000, zone: 'hand:' + h, info: { zone: 'hand', owner: h, index: hh.indexOf(ui.drag.id) }, screen: true });
+      }
     }
 
     // ---- melds per field ----
@@ -330,6 +352,7 @@ export class Scene {
       el.style.opacity = '1';
       el.classList.toggle('up', up);
       el.classList.toggle('sel', ui.selected.has(id));
+      el.classList.toggle('dragging', ui.drag?.id === id);
       const isWild = isWildCard(id, wild);
       el.classList.toggle('wildc', isWild && up);
       // ownership ring for cards on someone else's meld

@@ -161,3 +161,7 @@ summary { cursor: pointer; color: #cfe9dc; }
 .fitbtn[hidden] { display: none; }
 .fitbtn:hover:not(:disabled) { background: rgba(0,0,0,.55); border-style: solid; }
 @keyframes fitin { from { transform: scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* ---- dragging a card in your hand ---- */
+.card.dragging, .card.dragging .flip { transition: none !important; }
+.card.dragging { cursor: grabbing; filter: drop-shadow(0 10px 14px rgba(0,0,0,.55)); }

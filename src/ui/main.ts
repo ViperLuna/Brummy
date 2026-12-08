@@ -37,7 +37,7 @@ const scene = new Scene(tableEl, $('cards'), $('world'), $('zones'), $('ghosts')
 const btnFit = $<HTMLButtonElement>('btnFit');
 let state: GameState | null = null;
 const ui: UIState = {
-  selected: new Set(), sort: prefs.sort, human: 0, reveal: new Set(), dealing: false,
+  selected: new Set(), sort: prefs.sort, customOrder: [], drag: null, human: 0, reveal: new Set(), dealing: false,
   hoverFrom: null, hoverBad: false, droppable: new Set(), swappable: new Set(), mustPlay: null, canDraw: false, rummy: new Set(),
   cam: { zoom: 1, px: 0, py: 0 },
 };
@@ -149,7 +149,7 @@ function updateStatusBase(msg?: string): void {
 function updateButtons(): void {
   const s = state!;
   const mine = isHumanTurn();
-  btnSort.textContent = 'Sort: ' + ui.sort;
+  btnSort.textContent = 'Sort: ' + (ui.sort === 'custom' ? 'mine' : ui.sort);
   if (s.phase === 'roundOver') {
     btnMeld.textContent = s.gameWinner !== null ? 'Results' : 'Next round';
     btnMeld.disabled = ui.dealing;
@@ -173,6 +173,7 @@ function updateButtons(): void {
 async function playDeal(): Promise<void> {
   const s = state!;
   clearRummyTimers();
+  resetOrder();
   const tok = ++botToken;
   ui.dealing = true;
   ui.selected.clear();
@@ -445,10 +446,30 @@ function onCardClick(id: number): void {
 }
 
 
+const ORDER_KEY = 'brummy.order.v1';
+function saveOrder(): void {
+  if (!state) return;
+  try { localStorage.setItem(ORDER_KEY, JSON.stringify({ round: state.round, dealer: state.dealer, ids: ui.customOrder })); } catch { /* ignore */ }
+}
+/** Your own card order only lasts for the round it was made in. */
+function resetOrder(restore = false): void {
+  ui.customOrder = [];
+  ui.sort = prefs.sort;
+  if (!restore || !state) return;
+  try {
+    const o = JSON.parse(localStorage.getItem(ORDER_KEY) || 'null') as { round: number; dealer: number; ids: number[] } | null;
+    if (o && o.round === state.round && o.dealer === state.dealer && Array.isArray(o.ids)) {
+      ui.customOrder = o.ids.filter((id) => state!.hands[ui.human].includes(id));
+      if (ui.customOrder.length) ui.sort = 'custom';
+    }
+  } catch { /* ignore */ }
+}
+
 // ---------------------------------------------------------------- camera: drag to pan, pinch / wheel to zoom
 const pts = new Map<number, { x: number; y: number }>();
 let gesture: { startX: number; startY: number; px: number; py: number; fromHand: boolean; moved: boolean } | null = null;
 let pinchDist = 0;
+let dragCand: { id: number; startX: number; startY: number } | null = null;
 let suppressClick = false;
 let camFrame = 0;
 const scheduleCam = () => {
@@ -473,6 +494,7 @@ tableEl.addEventListener('pointerdown', (e) => {
   const info = card ? scene.zoneOf.get(Number(card.dataset.id)) : undefined;
   if (pts.size === 1) gesture = { startX: p.x, startY: p.y, px: ui.cam.px, py: ui.cam.py, fromHand: info?.zone === 'hand', moved: false };
   else { const [a, b] = [...pts.values()]; pinchDist = Math.hypot(a.x - b.x, a.y - b.y); if (gesture) gesture.moved = true; }
+  dragCand = pts.size === 1 && card && info?.zone === 'hand' && info.owner === ui.human && !ui.dealing ? { id: Number(card.dataset.id), startX: p.x, startY: p.y } : null;
 });
 window.addEventListener('pointermove', (e) => {
   if (!pts.has(e.pointerId)) return;
@@ -486,6 +508,27 @@ window.addEventListener('pointermove', (e) => {
     suppressClick = true;
     tableEl.classList.add('noanim');
     scheduleCam();
+    return;
+  }
+  if (dragCand && pts.size === 1) {
+    if (!ui.drag && Math.hypot(p.x - dragCand.startX, p.y - dragCand.startY) > 8) {
+      // first real movement: switch to "my own order", seeded from what's on screen right now
+      if (ui.sort !== 'custom') ui.customOrder = scene.displayedHand(state!, ui);
+      ui.sort = 'custom';
+      ui.drag = { id: dragCand.id, x: p.x, y: p.y };
+      suppressClick = true;
+      closeChooser();
+    }
+    if (ui.drag) {
+      ui.drag = { id: dragCand.id, x: p.x, y: p.y };
+      const L = scene.handLayout;
+      const idx = L.step > 0 ? Math.max(0, Math.min(L.m - 1, Math.round((p.x - L.x0) / L.step))) : 0;
+      const cur = ui.customOrder.filter((id) => state!.hands[ui.human].includes(id));
+      const rest = cur.filter((id) => id !== ui.drag!.id);
+      rest.splice(Math.min(idx, rest.length), 0, ui.drag.id);
+      ui.customOrder = rest;
+      scheduleCam();
+    }
     return;
   }
   if (!gesture || gesture.fromHand) return;
@@ -502,6 +545,12 @@ window.addEventListener('pointermove', (e) => {
 });
 const endPtr = (e: PointerEvent) => {
   pts.delete(e.pointerId);
+  if (ui.drag) {
+    ui.drag = null;
+    saveOrder();
+    if (state) refresh();
+  }
+  dragCand = null;
   if (pts.size < 2) pinchDist = 0;
   if (pts.size === 0) {
     gesture = null;
@@ -560,7 +609,13 @@ btnMeld.onclick = () => {
 };
 btnDiscard.onclick = discardSelected;
 btnClear.onclick = () => { ui.selected.clear(); closeChooser(); refresh(); };
-btnSort.onclick = () => { ui.sort = ui.sort === 'suit' ? 'rank' : 'suit'; prefs.sort = ui.sort; savePrefs(); refresh(); };
+btnSort.onclick = () => {
+  // suit -> rank -> mine (only once you've dragged cards into your own order) -> suit
+  const order: UIState['sort'][] = ui.customOrder.length ? ['suit', 'rank', 'custom'] : ['suit', 'rank'];
+  ui.sort = order[(order.indexOf(ui.sort) + 1) % order.length];
+  if (ui.sort !== 'custom') { prefs.sort = ui.sort; savePrefs(); }
+  refresh();
+};
 $('btnMenu').onclick = () => showMenu();
 window.addEventListener('keydown', (e) => {
   if (!modal.hidden) return;
@@ -603,6 +658,7 @@ function resume(s: GameState): void {
   botToken++;
   state = s;
   ui.human = Math.max(0, s.config.players.findIndex((p) => p.kind === 'human'));
+  resetOrder(true);
   ui.selected.clear();
   ui.dealing = false;
   ui.reveal = new Set();
