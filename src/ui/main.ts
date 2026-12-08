@@ -79,7 +79,6 @@ let clockKey = '';
 let roundModalDismissed = false;
 let lastPointerType = 'mouse';
 
-let resizeTimer = 0;
 const speedMul = () => (prefs.speed === 'fast' ? 0.55 : prefs.speed === 'slow' ? 1.6 : 1);
 const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
 const isHumanTurn = () => !!state && !ui.spectate && state.phase === 'turn' && !state.lastCall && state.turn === ui.human && !ui.dealing && holdSeats.size === 0 && guestHold === null;
@@ -126,6 +125,14 @@ function toast(msg: string, err = false): void {
 }
 
 // ---------------------------------------------------------------- rendering
+let noanimTimer = 0;
+/** Switch card animations off briefly (zooming, dragging, resizing). It always switches itself back on. */
+function pauseAnim(ms = 150): void {
+  tableEl.classList.add('noanim');
+  window.clearTimeout(noanimTimer);
+  noanimTimer = window.setTimeout(() => tableEl.classList.remove('noanim'), ms);
+}
+
 function refresh(opts: Parameters<Scene['render']>[2] = {}): void {
   if (!state) return;
   const s = state;
@@ -316,11 +323,10 @@ async function playDeal(): Promise<void> {
   }
   btnSkip.hidden = true;
   if (skipped) {
-    tableEl.classList.add('noanim');
+    pauseAnim(80);
     ui.reveal = new Set();
     ui.dealing = false;
     refresh();
-    window.setTimeout(() => tableEl.classList.remove('noanim'), 80);
   } else {
     ui.reveal = new Set();
     ui.dealing = false;
@@ -691,7 +697,7 @@ window.addEventListener('pointermove', (e) => {
     if (pinchDist > 0) zoomAt(d / pinchDist, (a.x + b.x) / 2, (a.y + b.y) / 2);
     pinchDist = d;
     suppressClick = true;
-    tableEl.classList.add('noanim');
+    pauseAnim();
     scheduleCam();
     return;
   }
@@ -724,7 +730,7 @@ window.addEventListener('pointermove', (e) => {
     ui.cam.px = gesture.px + dx;
     ui.cam.py = gesture.py + dy;
     suppressClick = true;
-    tableEl.classList.add('noanim');
+    pauseAnim();
     scheduleCam();
   }
 });
@@ -739,19 +745,20 @@ const endPtr = (e: PointerEvent) => {
   if (pts.size < 2) pinchDist = 0;
   if (pts.size === 0) {
     gesture = null;
-    window.setTimeout(() => { suppressClick = false; tableEl.classList.remove('noanim'); }, 60);
+    window.setTimeout(() => { suppressClick = false; }, 60);
   }
 };
 window.addEventListener('pointerup', endPtr);
 window.addEventListener('pointercancel', endPtr);
+// a missed finger-lift must never leave a phantom touch behind
+window.addEventListener('touchend', (e) => { if (e.touches.length === 0) { pts.clear(); pinchDist = 0; } });
+window.addEventListener('blur', () => { pts.clear(); pinchDist = 0; });
 tableEl.addEventListener('wheel', (e) => {
   e.preventDefault();
   const p = localPt(e);
   zoomAt(Math.exp(-e.deltaY * 0.0016), p.x, p.y);
-  tableEl.classList.add('noanim');
+  pauseAnim();
   scheduleCam();
-  window.clearTimeout(resizeTimer);
-  resizeTimer = window.setTimeout(() => tableEl.classList.remove('noanim'), 150);
 }, { passive: false });
 function fitView(): void { focused = null; ui.cam = { zoom: 1, px: 0, py: 0 }; refresh(); }
 btnFit.onclick = fitView;
@@ -815,10 +822,8 @@ window.addEventListener('keydown', (e) => {
 });
 
 new ResizeObserver(() => {
-  tableEl.classList.add('noanim');
+  pauseAnim();
   if (state) refresh();
-  window.clearTimeout(resizeTimer);
-  resizeTimer = window.setTimeout(() => tableEl.classList.remove('noanim'), 150);
 }).observe(tableEl);
 
 // ---------------------------------------------------------------- game flow
