@@ -13,6 +13,7 @@ import { hostEndpoint, normalizeCode } from '../net/transport';
 import type { TransportKind } from '../net/transport';
 import { makePerm, viewFor } from '../net/view';
 import type { PlayerView } from '../net/view';
+import { unlockAudio } from '../audio';
 import { makeSaveFile, normalizeState, parseSaveFile, seatPlayers } from '../saves';
 import type { SaveFile } from '../saves';
 import { RULES_HTML } from './rules';
@@ -1700,6 +1701,22 @@ function endOnline(): void {
   save();
   refresh();
   next();
+}
+
+// ---------------------------------------------------------------- splash
+{
+  const splash = document.getElementById('splash');
+  const params = new URLSearchParams(location.search);
+  if (splash) {
+    const close = () => { splash.classList.add('gone'); window.setTimeout(() => splash.remove(), 500); };
+    // automated tests (and ?nosplash) go straight to the game
+    if (params.has('nosplash') || navigator.webdriver) splash.remove();
+    else {
+      const go = document.getElementById('splashGo')!;
+      if (window.matchMedia('(pointer: fine)').matches) go.textContent = 'Click to play';
+      go.addEventListener('click', () => { unlockAudio(); close(); });
+    }
+  }
 }
 
 // ---------------------------------------------------------------- boot
