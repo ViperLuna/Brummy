@@ -35,6 +35,12 @@ const btnRummy = $<HTMLButtonElement>('btnRummy');
 const btnPause = $<HTMLButtonElement>('btnPause');
 const btnShow = $<HTMLButtonElement>('btnShow');
 const btnSkip = $<HTMLButtonElement>('btnSkip');
+const btnChat = $<HTMLButtonElement>('btnChat');
+const chatPanel = $('chatPanel');
+const chatLogEl = $('chatLog');
+const chatInput = $<HTMLInputElement>('chatInput');
+const bubblesEl = $('bubbles');
+const chatBadge = $('chatBadge');
 
 const prefs: Prefs = (() => {
   try { return { speed: 'normal', sort: 'suit', config: null, ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') }; }
@@ -134,6 +140,8 @@ function refresh(opts: Parameters<Scene['render']>[2] = {}): void {
   const ro = ui.dealing || ui.spectate ? [] : rummyOptions(s, ui.human);
   ui.rummy = new Set(ro.map((o) => o.cardId));
   scene.render(s, ui, { ...opts, keys: viewKeys?.keys, keyBase: viewKeys?.keyBase });
+  btnChat.hidden = role === 'solo';
+  renderBubbles();
   announceRummy(ro);
   scanBotRummy();
   scheduleLastCall();
@@ -1006,6 +1014,89 @@ function showSettings(): void {
 }
 
 
+
+// ---------------------------------------------------------------- chat (online games)
+const chatLog: { seat: number; name: string; text: string }[] = [];
+const bubbles = new Map<number, { name: string; text: string }>();
+let chatUnread = 0;
+const bubbleAnimated = new Map<number, string>(); // bubbles only pop in the first time they're drawn
+
+function resetChat(): void {
+  chatLog.length = 0;
+  bubbles.clear();
+  bubbleAnimated.clear();
+  chatUnread = 0;
+  chatPanel.hidden = true;
+  renderChat();
+}
+
+function addChat(seat: number, name: string, text: string): void {
+  chatLog.push({ seat, name, text });
+  if (chatLog.length > 100) chatLog.shift();
+  bubbles.set(seat, { name, text }); // a newer message replaces that player's bubble
+  if (chatPanel.hidden && seat !== ui.human) chatUnread++;
+  renderChat();
+  renderBubbles();
+}
+
+function renderChat(): void {
+  const color = (seat: number) => state?.config.players[seat]?.color ?? '#fff';
+  chatLogEl.innerHTML = chatLog.length
+    ? chatLog.map((m) => `<div class="cm"><b style="color:${color(m.seat)}">${escapeHtml(m.name)}</b> ${escapeHtml(m.text)}</div>`).join('')
+    : '<div class="cm empty">No messages yet.</div>';
+  chatLogEl.scrollTop = chatLogEl.scrollHeight;
+  chatBadge.hidden = chatUnread === 0 || !chatPanel.hidden;
+  chatBadge.textContent = String(chatUnread);
+}
+
+/** Speech bubbles sit over the sender's hand so their play area stays visible; tap one to clear it. */
+function renderBubbles(): void {
+  bubblesEl.innerHTML = '';
+  if (!state || role === 'solo') return;
+  const v = scene.view;
+  const S = v.fit * ui.cam.zoom;
+  for (const [seat, b] of bubbles) {
+    let x: number;
+    let y: number;
+    if (seat === ui.human) { x = tableEl.clientWidth / 2; y = tableEl.clientHeight - 150; }
+    else {
+      const a = scene.areas.get(seat);
+      if (!a) continue;
+      x = ui.cam.px + (a.x + a.w / 2) * S;
+      y = ui.cam.py + (a.y + 62) * S;
+    }
+    x = Math.max(70, Math.min(tableEl.clientWidth - 70, x));
+    y = Math.max(40, Math.min(tableEl.clientHeight - 20, y));
+    const d = document.createElement('div');
+    d.className = 'bubble';
+    if (bubbleAnimated.get(seat) === b.text) d.style.animation = 'none';
+    else bubbleAnimated.set(seat, b.text);
+    d.style.left = x + 'px';
+    d.style.top = y + 'px';
+    d.innerHTML = `<b>${escapeHtml(b.name)}</b>${escapeHtml(b.text)}`;
+    d.title = 'Tap to dismiss';
+    const dismiss = (e: Event) => { e.stopPropagation(); bubbles.delete(seat); renderBubbles(); };
+    d.addEventListener('pointerdown', (e) => e.stopPropagation());
+    d.addEventListener('click', dismiss);
+    bubblesEl.appendChild(d);
+  }
+}
+
+function sendChat(text: string): void {
+  const t = text.trim().slice(0, 200);
+  if (!t || !state) return;
+  if (role === 'guest') guestSes?.sendChat(t); // the host echoes it back to everyone
+  else if (role === 'host' && hostSes) { const name = state.config.players[0].name; addChat(0, name, t); hostSes.sendChat(0, name, t); }
+}
+
+btnChat.onclick = () => {
+  chatPanel.hidden = !chatPanel.hidden;
+  if (!chatPanel.hidden) { chatUnread = 0; renderChat(); chatInput.focus(); }
+  else renderChat();
+};
+$<HTMLFormElement>('chatForm').onsubmit = (e) => { e.preventDefault(); sendChat(chatInput.value); chatInput.value = ''; };
+chatInput.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Escape') { chatPanel.hidden = true; renderChat(); } });
+
 // ---------------------------------------------------------------- online play
 const transportKind = (): TransportKind => (new URLSearchParams(location.search).get('net') === 'local' ? 'local' : 'peer');
 function lsGet(k: string): string | null { try { return localStorage.getItem(k); } catch { return null; } }
@@ -1109,6 +1200,7 @@ function startOnlineGame(cfg: Config): void {
   holdSeats.clear();
   replacedSeats.clear();
   remoteQueue.length = 0;
+  resetChat();
   save({ deal: true });
   void playDeal();
 }
@@ -1136,7 +1228,7 @@ function hostHooks(): HostHooks {
       refresh();
       next();
     },
-    onChat: () => { /* chat arrives in a later step */ },
+    onChat: (seat, name, text) => { addChat(seat, name, text); hostSes?.sendChat(seat, name, text); },
   };
 }
 
@@ -1223,7 +1315,7 @@ async function joinGame(code: string, name: string): Promise<void> {
         else if (holdModalOpen) { holdModalOpen = false; hideModal(); }
         refresh();
       },
-      onChat: () => { /* chat arrives in a later step */ },
+      onChat: (seat, name, text) => addChat(seat, name, text),
       onClosed: (reason) => {
         const sh = showModal(`<h2>Disconnected</h2><p>${escapeHtml(reason)}</p><div class="foot"><button class="primary" id="dOk">OK</button></div>`);
         sh.querySelector<HTMLElement>('#dOk')!.onclick = () => location.reload();
@@ -1232,6 +1324,7 @@ async function joinGame(code: string, name: string): Promise<void> {
   } catch (e) { showJoinForm((e as Error).message, code, name); return; }
   botToken++;
   clearRummyTimers();
+  resetChat();
   role = 'guest';
 }
 
@@ -1294,6 +1387,7 @@ function endOnline(): void {
   hostSes?.close();
   hostSes = null;
   role = 'solo';
+  resetChat();
   state.config.players.forEach((p, i) => { if (i !== 0 && p.kind === 'human') p.kind = 'bot'; });
   holdSeats.clear();
   replacedSeats.clear();

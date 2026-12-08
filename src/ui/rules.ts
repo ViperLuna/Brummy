@@ -61,7 +61,7 @@ export const RULES_HTML = `
 <p>Any discarded wild can be called as a Rummy — even with nothing on the table. If a play will take it, it has to go there; if none will (empty table, or only full sets of 4) it goes into the caller's hand. It even works on your <i>final</i> discard: the round pauses for a few seconds of <b>Last call</b>. If someone calls the wild, you're left floating and wait for your next turn to try again. If nobody does, you win the round.</p>
 
 <h3>Playing online</h3>
-<p>Menu → <b>Play online</b>. The host creates a room and shares the short code; friends choose <b>Join a game</b> and type it. Empty seats can be filled with bots. Everyone only ever receives their own hand — other players' cards stay hidden. If someone drops, the table pauses and the host can wait for them or let a bot take their seat; if they come back in the same browser tab they get their seat back.</p>
+<p>Menu → <b>Play online</b>. The host creates a room and shares the short code; friends choose <b>Join a game</b> and type it. Empty seats can be filled with bots. Everyone only ever receives their own hand — other players' cards stay hidden. If someone drops, the table pauses and the host can wait for them or let a bot take their seat; if they come back in the same browser tab they get their seat back. Tap the 💬 button to chat: your message pops up as a speech bubble over your hand (tap a bubble to clear it), and the panel keeps a log.</p>
 
 <h3>The deal</h3>
 <p>Each player's first card goes down face-up and decides how many more they get. The dealer's last card is flipped at the end — its rank is wild. Tap <b>Skip deal</b> (or press Esc/Space) to jump straight to the game.</p>

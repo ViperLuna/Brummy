@@ -13,6 +13,7 @@
         <div class="brand">BEAST RUMMY <small>“Brummy”</small></div>
         <div id="hud"></div>
         <div class="spacer"></div>
+        <button id="btnChat" class="ghostbtn chatbtn" hidden title="Chat" aria-label="Chat">💬<span id="chatBadge" hidden></span></button>
         <button id="btnSort" class="ghostbtn" title="Change how your hand is sorted">Sort: suit</button>
         <button id="btnMenu" class="ghostbtn">Menu</button>
       </header>
@@ -25,6 +26,11 @@
             <path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5" />
           </svg>
         </button>
+        <div id="bubbles"></div>
+        <div id="chatPanel" hidden>
+          <div id="chatLog"></div>
+          <form id="chatForm" autocomplete="off"><input id="chatInput" maxlength="200" placeholder="Say something…"><button type="submit" class="primary">Send</button></form>
+        </div>
         <div id="toast"></div>
       </main>
       <footer id="actions">

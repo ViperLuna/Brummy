@@ -34,7 +34,7 @@ Rules engine, 3-level bots, animated table, settings, rules page, autosave/expor
 - **Testing.** Transport is an interface: PeerJS for real play, BroadcastChannel for same-browser tabs (testable here). The public PeerJS handshake can only be verified by Viper on real devices.
 - **Chat (requested):** a chat button opens a small text box; sent messages show as a speech bubble in that player's play area, the bubble sits over that player's hand (not the play area) and tapping it dismisses it; a chat icon in the corner toggles a scrolling log of what people said. Host relays messages (`chat` message type) so every client sees them.
 - **Turn timer (requested, details TBD):** an optional per-player timer so nobody stalls the table. Open questions: per-turn countdown vs a total "chess clock" bank; what happens at zero (auto-play draw+discard, or a bot takes that turn).
-- **Status:** steps 1-5 below are built. Not built yet: chat, turn timer. Untested by me: the real PeerJS public broker (sandbox blocks it) — Viper to try on two real devices. Online games are not autosaved over the solo save.
+- **Status:** steps 1-5 below are built. **Chat is built** (💬 button toggles a corner panel with log + input; speech bubbles sit over the sender's hand, tap to dismiss; unread badge). Not built yet: turn timer. Untested by me: the real PeerJS public broker (sandbox blocks it) — Viper to try on two real devices. Online games are not autosaved over the solo save.
 - **Build order:** (1) pure per-seat view redaction + tests, (2) renderer keyed by stable card keys so cards keep animating when they flip between hidden/known, (3) transport + host/guest controller, (4) lobby UI, (5) disconnect popups, (6) polish/testing.
 
 ## Wanted next
