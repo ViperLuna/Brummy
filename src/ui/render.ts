@@ -382,7 +382,7 @@ export class Scene {
         // fly above everything, then settle into the real layer before landing so nothing pops at the end
         const dur = (parseFloat(document.documentElement.style.getPropertyValue('--dur')) || 0.6) * 1000;
         el.classList.add('moving');
-        window.setTimeout(() => el.classList.remove('moving'), Math.max(120, dur * 0.5));
+        window.setTimeout(() => { el.classList.remove('moving'); el.style.zIndex = el.dataset.z ?? ''; }, Math.max(120, dur * 0.5));
       }
       this.prevZone.set(key, z);
       const info = p.info;
@@ -397,7 +397,9 @@ export class Scene {
       const cy = p.screen ? p.y : cam.py + p.y * S;
       const sc = p.screen ? p.scale : p.scale * k;
       el.style.transform = `translate(${(cx - CWs / 2).toFixed(1)}px, ${(cy - CHs / 2).toFixed(1)}px) rotate(${p.rot.toFixed(2)}deg) scale(${sc.toFixed(3)})`;
-      el.style.zIndex = String(Math.round(p.z));
+      // lifted cards keep their true order among themselves (a run laid down at once must not shuffle on landing)
+      el.dataset.z = String(Math.round(p.z));
+      el.style.zIndex = String(Math.round(p.z) + (el.classList.contains('moving') ? 5000 : 0));
       el.style.opacity = '1';
       el.classList.toggle('up', up);
       el.classList.toggle('sel', ui.selected.has(id));
