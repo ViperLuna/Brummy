@@ -1522,15 +1522,26 @@ function guestHooks(code: string, name: string): GuestHooks {
 
 /** The link to the host dropped (maybe the host refreshed): keep knocking so the seat is waiting when they're back. */
 let reconnecting = false;
-async function reconnectGuest(code: string, name: string): Promise<void> {
+async function reconnectGuest(startCode: string, name: string): Promise<void> {
   if (reconnecting) return;
+  let code = startCode;
   reconnecting = true;
   guestHold = null;
   holdModalOpen = false;
   const stop = () => { reconnecting = false; forgetRoom(); location.reload(); };
   const sh = showModal(`<h2>Reconnecting…</h2><p class="sub" id="rcStatus">Lost the link to the host. If they refreshed or their phone woke up, you'll drop straight back in.</p>
+    <p class="sub">Did the host get a new room code? Type it here — you'll keep your seat.</p>
+    <div class="row"><input id="rcCode" maxlength="8" placeholder="NEW CODE" style="text-transform:uppercase;width:120px"><button id="rcSet">Use this code</button></div>
     <div class="foot"><button id="rcLeave" class="ghostbtn">Give up</button></div>`);
   sh.querySelector<HTMLElement>('#rcLeave')!.onclick = stop;
+  sh.querySelector<HTMLElement>('#rcSet')!.onclick = () => {
+    const c = normalizeCode(sh.querySelector<HTMLInputElement>('#rcCode')!.value);
+    if (c.length < 4) return;
+    code = c;
+    guestRoom = c;
+    try { sessionStorage.setItem(ROOM_KEY, JSON.stringify({ code: c, name })); } catch { /* ignore */ }
+    const el = modal.querySelector('#rcStatus'); if (el) el.textContent = `Trying room ${c}…`;
+  };
   const say = (s: string) => { const el = modal.querySelector('#rcStatus'); if (el) el.textContent = s; };
   const until = Date.now() + 5 * 60 * 1000;
   while (reconnecting && Date.now() < until) {
