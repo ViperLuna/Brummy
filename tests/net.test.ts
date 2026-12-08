@@ -118,4 +118,32 @@ describe('online sessions (same-browser transport)', () => {
     host.tick();
     expect(log).toEqual(['disc:Bo']);
   });
+
+  it('a restored host (after a refresh) takes the same guests back into their seats on the same code', async () => {
+    const first = await setup();
+    const s1 = store();
+    const g1 = await GuestSession.connect('local', first.host.code, 'Ann', 'tok-ann', guestHooks('Ann', s1));
+    await wait();
+    first.host.start();
+    const code = first.host.code;
+    first.host.close(); // the host's page went away
+    g1.leave();
+    await wait();
+    const ep = await hostEndpoint('local', code);
+    expect(ep.code).toBe(code);
+    const log: string[] = [];
+    const host = new HostSession(ep, 'Hosty', {
+      onLobby: () => {}, onAction: () => {}, onDisconnect: () => {},
+      onRejoin: (g) => log.push(`rejoin:${g.name}:${g.seat}`), onChat: () => {},
+    });
+    closers.push(() => host.close());
+    host.restore([{ token: 'tok-ann', name: 'Ann', seat: 1 }], [1, 2, 3]);
+    const s2 = store();
+    const g2 = await GuestSession.connect('local', code, 'Ann', 'tok-ann', guestHooks('Ann', s2));
+    closers.push(() => g2.leave());
+    await wait();
+    expect(log).toEqual(['rejoin:Ann:1']);
+    const stranger = store();
+    await expect(GuestSession.connect('local', code, 'Zed', 'tok-zed', guestHooks('Zed', stranger))).rejects.toThrow(/already started/);
+  });
 });

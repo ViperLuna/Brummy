@@ -94,6 +94,13 @@ export class HostSession {
     for (const g of this.guests) if (g.conn) g.conn.send({ t: 'lobby', lobby: this.lobbyFor(g) } satisfies ToGuest);
   }
 
+  /** Reopen a game that was in progress (after the host refreshed): everyone starts out disconnected. */
+  restore(saved: { token: string; name: string; seat: number }[], perm: number[]): void {
+    this.started = true;
+    this.perm = perm;
+    this.guests = saved.map((s) => ({ token: s.token, name: s.name, seat: s.seat, conn: null, connected: false, lastSeen: this.now() }));
+  }
+
   /** Lock the lobby and give every guest a seat (host is seat 0). */
   start(): GuestInfo[] {
     this.started = true;
@@ -218,7 +225,8 @@ export interface GuestHooks {
   onHold(text: string | null): void;
   onChat(seat: number, name: string, text: string): void;
   onTimer(seat: number | null, ms: number): void;
-  onClosed(reason: string): void;
+  /** `lost` = the link dropped (the host may come back); otherwise the host ended the game on purpose */
+  onClosed(reason: string, lost: boolean): void;
 }
 
 export class GuestSession {
@@ -226,6 +234,7 @@ export class GuestSession {
   private timer: ReturnType<typeof setInterval> | undefined;
   private lastHost = Date.now();
   private closed = false;
+  private ready = false;
 
   private constructor(private hooks: GuestHooks, private now: () => number = () => Date.now()) {}
 
@@ -241,16 +250,17 @@ export class GuestSession {
           if (msg.t === 'bye') { clearTimeout(timer); reject(new Error(msg.reason)); return; }
           gs.handle(msg);
         },
-        close: () => { clearTimeout(timer); reject(new Error('Could not join that game.')); gs.finish('The connection closed.'); },
+        close: () => { clearTimeout(timer); reject(new Error('Could not join that game.')); },
       });
       gs.conn.send({ t: 'join', name, token } satisfies ToHost);
     });
-    gs.conn.on({ message: (m) => gs.handle(m as ToGuest), close: () => gs.finish('Lost connection to the host.') });
+    gs.ready = true;
+    gs.conn.on({ message: (m) => gs.handle(m as ToGuest), close: () => gs.finish('Lost connection to the host.', true) });
     gs.lastHost = gs.now();
     gs.timer = setInterval(() => {
       if (gs.closed) return;
       gs.conn.send({ t: 'ping' } satisfies ToHost);
-      if (gs.now() - gs.lastHost > GUEST_TIMEOUT_MS) gs.finish('Lost connection to the host.');
+      if (gs.now() - gs.lastHost > GUEST_TIMEOUT_MS) gs.finish('Lost connection to the host.', true);
     }, 3000);
     return gs;
   }
@@ -269,11 +279,12 @@ export class GuestSession {
     }
   }
 
-  private finish(reason: string): void {
-    if (this.closed) return;
+  private finish(reason: string, lost = false): void {
+    if (this.closed || !this.ready) return;
     this.closed = true;
     if (this.timer) clearInterval(this.timer);
-    this.hooks.onClosed(reason);
+    try { this.conn.close(); } catch { /* already gone */ }
+    this.hooks.onClosed(reason, lost);
   }
 
   sendAction(action: Action): void { if (!this.closed) this.conn.send({ t: 'action', action } satisfies ToHost); }

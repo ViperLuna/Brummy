@@ -60,10 +60,13 @@ function wrapPeerConn(conn: import('peerjs').DataConnection): Conn {
   };
 }
 
-async function peerHost(): Promise<HostEndpoint> {
+async function peerHost(wanted?: string): Promise<HostEndpoint> {
   const { Peer } = await import('peerjs');
-  for (let attempt = 0; attempt < 6; attempt++) {
-    const code = makeCode();
+  // reopening a room after a refresh: the matchmaking server may need a while to release the old code
+  const claimUntil = wanted ? Date.now() + 40000 : 0;
+  for (let attempt = 0; attempt < 6 || Date.now() < claimUntil; attempt++) {
+    const reclaiming = !!wanted && Date.now() < claimUntil;
+    const code = reclaiming ? wanted! : makeCode();
     const peer = new Peer(PEER_PREFIX + code, { debug: 0, config: ICE_CONFIG });
     const ok = await new Promise<boolean>((resolve, reject) => {
       const timer = window.setTimeout(() => reject(new Error('Could not reach the matchmaking server (timed out).')), 12000);
@@ -74,7 +77,7 @@ async function peerHost(): Promise<HostEndpoint> {
         else reject(new Error(e.message || 'Could not reach the matchmaking server.'));
       });
     }).catch((e) => { peer.destroy(); throw e; });
-    if (!ok) { peer.destroy(); continue; }
+    if (!ok) { peer.destroy(); if (reclaiming) await new Promise((r) => setTimeout(r, 3000)); continue; }
     log('room registered with the matchmaking server as', PEER_PREFIX + code);
     let cb: (c: Conn) => void = () => {};
     let incoming: (info: string) => void = () => {};
@@ -183,8 +186,9 @@ function localJoin(code: string): Promise<Conn> {
 }
 
 // ---------------------------------------------------------------- entry points
-export async function hostEndpoint(kind: TransportKind): Promise<HostEndpoint> {
-  return kind === 'local' ? localHost(makeCode()) : peerHost();
+/** `wanted` reopens a previous room code (after a host refresh); if it can't be had, a new code is made. */
+export async function hostEndpoint(kind: TransportKind, wanted?: string): Promise<HostEndpoint> {
+  return kind === 'local' ? localHost(wanted || makeCode()) : peerHost(wanted);
 }
 export async function connectToHost(kind: TransportKind, code: string, onStatus?: (s: string) => void): Promise<Conn> {
   return kind === 'local' ? localJoin(code) : peerJoin(code, onStatus);

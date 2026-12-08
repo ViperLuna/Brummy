@@ -8,7 +8,7 @@ import { enumeratePlays } from '../engine/plays';
 import { PLAYER_COLORS, defaultConfig } from '../engine/types';
 import type { Action, Config, GameState, Level, Result } from '../engine/types';
 import { GuestSession, HostSession, cleanName } from '../net/session';
-import type { HostHooks, LobbyInfo } from '../net/session';
+import type { GuestHooks, HostHooks, LobbyInfo } from '../net/session';
 import { hostEndpoint, normalizeCode } from '../net/transport';
 import type { TransportKind } from '../net/transport';
 import { makePerm, viewFor } from '../net/view';
@@ -93,10 +93,36 @@ function broadcast(deal: boolean): void {
   if (deal) h.perm = makePerm(52 * s.decksUsed);
   h.sendViews((seat) => viewFor(s, seat, h.perm), deal);
 }
+const HOST_KEY = 'brummy.hostsave';
+interface HostSave {
+  v: 1; at: number; code: string; hostName: string; timer: number;
+  guests: { token: string; name: string; seat: number }[];
+  perm: number[]; replaced: number[]; state: GameState;
+}
+/** Lets the host pick the game back up after a refresh or crash (same browser only). */
+function persistHost(): void {
+  const h = hostSes;
+  if (!h || !state || !h.started) return;
+  const data: HostSave = {
+    v: 1, at: Date.now(), code: h.code, hostName: h.hostName, timer: lobbySettings.timer,
+    guests: h.guests.map((g) => ({ token: g.token, name: g.name, seat: g.seat })),
+    perm: h.perm, replaced: [...replacedSeats], state,
+  };
+  try { localStorage.setItem(HOST_KEY, JSON.stringify(data)); } catch { /* storage full or blocked */ }
+}
+function forgetHostSave(): void { try { localStorage.removeItem(HOST_KEY); } catch { /* ignore */ } }
+function loadHostSave(): HostSave | null {
+  try {
+    const d = JSON.parse(localStorage.getItem(HOST_KEY) || 'null') as HostSave | null;
+    if (!d || d.v !== 1 || !d.state || !Array.isArray(d.guests) || !d.state.config || Date.now() - d.at > 24 * 3600 * 1000) return null;
+    return d;
+  } catch { return null; }
+}
+
 function save(opts: { deal?: boolean } = {}): void {
   if (!state) return;
   if (role === 'guest') return;
-  if (role === 'host') { broadcast(!!opts.deal); syncClock(); return; } // online games aren't autosaved over your solo game
+  if (role === 'host') { broadcast(!!opts.deal); syncClock(); persistHost(); return; } // online games are saved separately from your solo game
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch { /* storage full or blocked */ }
 }
 function loadSave(): GameState | null {
@@ -1308,7 +1334,7 @@ function showHostHold(): void {
   }).join('');
   const timedOut = [...holdSeats].some((s) => holdReason.get(s) === 'timeout');
   const sh = showModal(`<h2>${timedOut ? 'Out of time' : 'Player disconnected'}</h2>
-    <p>${escapeHtml(holdText().replace(' Waiting for the host to decide…', ''))}. The table is paused.</p>
+    <p>${escapeHtml(holdText().replace('. Waiting for the host to decide…', ''))}. The table is paused.</p>
     <p class="sub">${timedOut ? 'Give them a fresh turn timer, or let a bot take over their seat.' : "If they come back with the same browser tab they'll get their seat back. Or let a bot take over now."}</p>
     <div class="menu">${rows}<button id="hWait" class="ghostbtn">Decide later</button></div>`);
   holdModalOpen = true;
@@ -1392,6 +1418,70 @@ function flushRemote(): void {
   while (remoteQueue.length) { const [s, a] = remoteQueue.shift()!; applyRemote(s, a); }
 }
 
+// ---- host: pick a saved online game back up after a refresh
+function showResumeHost(hs: HostSave): void {
+  const names = hs.state.config.players.map((p) => p.name).join(', ');
+  const sh = showModal(`<h2>Resume your online game?</h2>
+    <p>You were hosting room <b>${escapeHtml(hs.code)}</b> (round ${hs.state.round}) with ${escapeHtml(names)}.</p>
+    <p class="sub">Friends who still have the game open will drop back into their seats on their own.</p>
+    <div class="foot"><button id="rhNo" class="ghostbtn">Not now</button><button id="rhGo" class="primary">Resume game</button></div>`);
+  sh.querySelector<HTMLElement>('#rhNo')!.onclick = () => {
+    forgetHostSave();
+    const saved = loadSave();
+    if (saved) { resume(saved); showMenu(); } else showSettings();
+  };
+  sh.querySelector<HTMLElement>('#rhGo')!.onclick = () => { void resumeHost(hs); };
+}
+
+async function resumeHost(hs: HostSave): Promise<void> {
+  showModal('<h2>Reopening your room…</h2><p class="sub">Reclaiming your room code. This can take up to 40 seconds.</p>');
+  try {
+    const ep = await hostEndpoint(transportKind(), hs.code);
+    const h = new HostSession(ep, hs.hostName, hostHooks());
+    h.restore(hs.guests, hs.perm);
+    hostSes = h;
+    ep.onIncoming?.((info) => toast(info));
+    void keepAwake();
+    lobbySettings.timer = hs.timer;
+    role = 'host';
+    botToken++;
+    clearRummyTimers();
+    state = hs.state;
+    ui.human = 0;
+    ui.spectate = false;
+    ui.showHands = false;
+    ui.dealing = false;
+    ui.reveal = new Set();
+    ui.selected.clear();
+    paused = false;
+    viewKeys = null;
+    remoteQueue.length = 0;
+    turnClock = null;
+    clockKey = '';
+    resetChat();
+    replacedSeats.clear();
+    hs.replaced.forEach((s) => replacedSeats.add(s));
+    holdSeats.clear();
+    holdReason.clear();
+    for (const g of h.guests) {
+      if (state.config.players[g.seat]?.kind === 'human') { holdSeats.add(g.seat); holdReason.set(g.seat, 'disconnected'); }
+    }
+    resetOrder(true);
+    persistHost();
+    hideModal();
+    refresh();
+    next();
+    if (ep.code !== hs.code) {
+      showModal(`<h2>New room code</h2><p>The old code <b>${escapeHtml(hs.code)}</b> was still taken, so your room is now <b>${escapeHtml(ep.code)}</b>.</p><p class="sub">Tell your friends the new code — they'll need to join again with it.</p><div class="foot"><button class="primary" id="ncOk">OK</button></div>`)
+        .querySelector<HTMLElement>('#ncOk')!.onclick = () => { hideModal(); showHostHold(); };
+    } else showHostHold();
+  } catch (e) {
+    const sh = showModal(`<h2>Couldn't reopen the room</h2><p class="err">${escapeHtml((e as Error).message)}</p><div class="foot"><button id="rhDrop" class="ghostbtn">Forget this game</button><button id="rhTry" class="primary">Try again</button></div>`);
+    sh.querySelector<HTMLElement>('#rhTry')!.onclick = () => { void resumeHost(hs); };
+    sh.querySelector<HTMLElement>('#rhDrop')!.onclick = () => { forgetHostSave(); showMenu(); };
+  }
+}
+
 // ---- guest: joining and following the host's views
 function showJoinForm(error = '', code = '', name = savedName()): void {
   const sh = showModal(`<h2>Join a game</h2>
@@ -1409,6 +1499,60 @@ function showJoinForm(error = '', code = '', name = savedName()): void {
   };
 }
 
+function guestHooks(code: string, name: string): GuestHooks {
+  return {
+    onLobby: (l) => renderGuestLobby(l),
+    onView: (v, deal) => applyView(v, deal),
+    onError: (m) => toast(m, true),
+    onHold: (text) => {
+      guestHold = text;
+      if (text) { showModal(`<h2>Please wait</h2><p>${escapeHtml(text)}</p>`); holdModalOpen = true; }
+      else if (holdModalOpen) { holdModalOpen = false; hideModal(); }
+      refresh();
+    },
+    onChat: (seat, who, text) => addChat(seat, who, text),
+    onTimer: (seat, ms) => { turnClock = seat === null ? null : { seat, end: Date.now() + ms }; if (state) updateHud(); },
+    onClosed: (reason, lost) => {
+      if (lost) { void reconnectGuest(code, name); return; }
+      const sh = showModal(`<h2>Disconnected</h2><p>${escapeHtml(reason)}</p><div class="foot"><button class="primary" id="dOk">OK</button></div>`);
+      sh.querySelector<HTMLElement>('#dOk')!.onclick = () => { forgetRoom(); location.reload(); };
+    },
+  };
+}
+
+/** The link to the host dropped (maybe the host refreshed): keep knocking so the seat is waiting when they're back. */
+let reconnecting = false;
+async function reconnectGuest(code: string, name: string): Promise<void> {
+  if (reconnecting) return;
+  reconnecting = true;
+  guestHold = null;
+  holdModalOpen = false;
+  const stop = () => { reconnecting = false; forgetRoom(); location.reload(); };
+  const sh = showModal(`<h2>Reconnecting…</h2><p class="sub" id="rcStatus">Lost the link to the host. If they refreshed or their phone woke up, you'll drop straight back in.</p>
+    <div class="foot"><button id="rcLeave" class="ghostbtn">Give up</button></div>`);
+  sh.querySelector<HTMLElement>('#rcLeave')!.onclick = stop;
+  const say = (s: string) => { const el = modal.querySelector('#rcStatus'); if (el) el.textContent = s; };
+  const until = Date.now() + 5 * 60 * 1000;
+  while (reconnecting && Date.now() < until) {
+    try {
+      joinWaitOpen = true;
+      guestSes = await GuestSession.connect(transportKind(), code, name, myToken(), guestHooks(code, name), say);
+      reconnecting = false;
+      return; // the host sends our view next, which closes this popup
+    } catch (e) {
+      joinWaitOpen = false;
+      const msg = (e as Error).message;
+      if (/already started|full/i.test(msg)) break; // the host started over: our seat is gone
+      say('Still looking for the host… ' + msg);
+      await new Promise((r) => setTimeout(r, 3500));
+    }
+  }
+  if (!reconnecting) return;
+  reconnecting = false;
+  const sh2 = showModal('<h2>Disconnected</h2><p>Could not get back into that game.</p><div class="foot"><button class="primary" id="dOk">OK</button></div>');
+  sh2.querySelector<HTMLElement>('#dOk')!.onclick = () => { forgetRoom(); location.reload(); };
+}
+
 let guestLobbyOpen = false;
 let joinWaitOpen = false;
 async function joinGame(code: string, name: string): Promise<void> {
@@ -1416,23 +1560,7 @@ async function joinGame(code: string, name: string): Promise<void> {
   const wait = showModal('<h2>Connecting…</h2><p class="sub" id="cStatus">Looking for that room.</p>');
   const setStatus = (s: string) => { const el = wait.querySelector('#cStatus'); if (el) el.textContent = s; };
   try {
-    guestSes = await GuestSession.connect(transportKind(), code, name, myToken(), {
-      onLobby: (l) => renderGuestLobby(l),
-      onView: (v, deal) => applyView(v, deal),
-      onError: (m) => toast(m, true),
-      onHold: (text) => {
-        guestHold = text;
-        if (text) { showModal(`<h2>Please wait</h2><p>${escapeHtml(text)}</p>`); holdModalOpen = true; }
-        else if (holdModalOpen) { holdModalOpen = false; hideModal(); }
-        refresh();
-      },
-      onChat: (seat, name, text) => addChat(seat, name, text),
-      onTimer: (seat, ms) => { turnClock = seat === null ? null : { seat, end: Date.now() + ms }; if (state) updateHud(); },
-      onClosed: (reason) => {
-        const sh = showModal(`<h2>Disconnected</h2><p>${escapeHtml(reason)}</p><div class="foot"><button class="primary" id="dOk">OK</button></div>`);
-        sh.querySelector<HTMLElement>('#dOk')!.onclick = () => { forgetRoom(); location.reload(); };
-      },
-    }, setStatus);
+    guestSes = await GuestSession.connect(transportKind(), code, name, myToken(), guestHooks(code, name), setStatus);
   } catch (e) { joinWaitOpen = false; forgetRoom(); showJoinForm((e as Error).message, code, name); return; }
   botToken++;
   clearRummyTimers();
@@ -1502,6 +1630,7 @@ function endOnline(): void {
   if (role !== 'host' || !state) return;
   hostSes?.close();
   hostSes = null;
+  forgetHostSave();
   role = 'solo';
   resetChat();
   stopClock();
@@ -1524,6 +1653,8 @@ window.requestAnimationFrame(() => {
   if (room && room.code) {
     // this tab was in someone else's room: go straight back to it
     void joinGame(room.code, room.name || savedName());
+  } else if (loadHostSave()) {
+    showResumeHost(loadHostSave()!);
   } else if (saved) {
     resume(saved);
     showMenu();
