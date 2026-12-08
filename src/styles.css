@@ -26,7 +26,10 @@ button.primary:hover:not(:disabled) { filter: brightness(1.08); }
 .ghostbtn { padding: 4px 10px; font-size: 13px; }
 
 #table { position: relative; flex: 1; min-height: 0; overflow: hidden; background: radial-gradient(ellipse at 50% 45%, var(--felt1), var(--felt2) 75%); }
-#world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; z-index: 1; --inv: 1; }
+#world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; z-index: 1; --inv: 1; transition: transform var(--dur) cubic-bezier(.22,.75,.25,1); }
+.noanim #world { transition: none !important; }
+.panel .ph { cursor: pointer; }
+.panel.tappable { cursor: pointer; }
 #zones, #ghosts { position: absolute; left: 0; top: 0; width: 0; height: 0; }
 #ghosts { pointer-events: none; }
 #cards { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
@@ -128,8 +131,7 @@ summary { cursor: pointer; color: #cfe9dc; }
 .chooser .q { width: 100%; text-align: center; font-size: 13px; color: #d9efe4; }
 
 @media (max-width: 640px) {
-  .brand small { display: none; }
-  .brand { font-size: 11px; letter-spacing: .06em; }
+  .brand { display: none; }
   #bar { gap: 6px; padding: 5px 8px; min-height: 36px; }
   #hud { font-size: 11px; flex-wrap: nowrap; gap: 4px; }
   #hud .chip:not(.wildchip):not(.rd) { display: none; }

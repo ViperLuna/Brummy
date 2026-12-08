@@ -239,6 +239,30 @@ function act(a: Action): boolean {
   return true;
 }
 
+// ---------------------------------------------------------------- tap an area to zoom in on it
+let focusHinted = false;
+let focused: { p: number; zoom: number; px: number; py: number } | null = null;
+function focusArea(p: number): void {
+  if (!state) return;
+  const r = scene.areas.get(p);
+  if (!r) return;
+  const v = scene.view;
+  const Sfit = Math.min(v.W / r.w, v.viewH / r.h) * 0.96;
+  const zoom = Math.max(1, Math.min(3.5, Sfit / v.fit));
+  const S = v.fit * zoom;
+  const px = v.W / 2 - (r.x + r.w / 2) * S;
+  const py = v.viewH / 2 - (r.y + r.h / 2) * S;
+  const c = ui.cam;
+  // tapping the area you're already focused on (and haven't moved away from) zooms back out
+  const f = focused;
+  if (f && f.p === p && Math.abs(c.zoom - f.zoom) < 0.06 && Math.abs(c.px - f.px) < 14 && Math.abs(c.py - f.py) < 14) { focused = null; fitView(); return; }
+  if (zoom <= 1.02 && c.zoom <= 1.02) { toast('That area is already fully in view — pinch to zoom in closer.'); return; }
+  ui.cam = { zoom, px, py };
+  refresh();
+  focused = { p, zoom: ui.cam.zoom, px: ui.cam.px, py: ui.cam.py }; // as clamped by the renderer
+  if (!focusHinted) { focusHinted = true; toast(`Showing ${pname(p)}'s area. Tap it again, or "Fit view", to zoom back out.`); }
+}
+
 // ---------------------------------------------------------------- Rummy calls
 let pauseUntil = 0;
 let lastRummySig = '';
@@ -364,6 +388,12 @@ function onCardClick(id: number): void {
   const info = scene.zoneOf.get(id);
   if (!info) return;
   if (ui.dealing) return;
+  if (info.zone === 'hand' && info.owner !== ui.human) { focusArea(info.owner!); return; }
+  if (info.zone === 'meld') {
+    const mm = state.melds.find((x) => x.id === info.meldId);
+    const actionable = isHumanTurn() && state.phase === 'turn' && (state.turnPhase === 'start' || ui.selected.size > 0);
+    if (mm && !actionable) { focusArea(mm.home); return; }
+  }
   if (state.phase === 'roundOver') return;
   if (!isHumanTurn()) { toast(`Hang on — it's ${pname(state.turn)}'s turn.`); return; }
   closeChooser();
@@ -489,7 +519,7 @@ tableEl.addEventListener('wheel', (e) => {
   window.clearTimeout(resizeTimer);
   resizeTimer = window.setTimeout(() => tableEl.classList.remove('noanim'), 150);
 }, { passive: false });
-function fitView(): void { ui.cam = { zoom: 1, px: 0, py: 0 }; refresh(); }
+function fitView(): void { focused = null; ui.cam = { zoom: 1, px: 0, py: 0 }; refresh(); }
 btnFit.onclick = fitView;
 tableEl.addEventListener('dblclick', (e) => {
   const t = e.target as HTMLElement;
@@ -500,6 +530,12 @@ tableEl.addEventListener('click', (e) => {
   const t = e.target as HTMLElement;
   const card = t.closest('.card') as HTMLElement | null;
   if (card) { onCardClick(Number(card.dataset.id)); return; }
+  const pn = t.closest('.panel') as HTMLElement | null;
+  const z0 = t.closest('.mzone') as HTMLElement | null;
+  if (pn && !z0) {
+    // on a phone any tap on an area focuses it; on a big screen only its name bar does (so stray clicks don't zoom)
+    if (scene.view.fit < 0.999 || t.closest('.ph')) { focusArea(Number(pn.dataset.p)); return; }
+  }
   const z = t.closest('.mzone') as HTMLElement | null;
   if (z && state && isHumanTurn() && state.turnPhase === 'play') { addToMeld(Number(z.dataset.meld)); return; }
   if (!t.closest('.chooser')) closeChooser();

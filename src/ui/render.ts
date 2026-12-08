@@ -38,7 +38,7 @@ export interface RenderOpts {
   allOnPile?: boolean;
 }
 
-interface Rect { x: number; y: number; w: number; h: number }
+export interface Rect { x: number; y: number; w: number; h: number }
 interface Pose { x: number; y: number; rot: number; scale: number; z: number; zone: string; info: ZoneInfo; opacity?: number; screen?: boolean }
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -51,6 +51,8 @@ export class Scene {
   CW = 60;
   CH = 84;
   meldRects = new Map<number, Rect>();
+  /** per-player bounding box of everything in their area (world units), used for tap-to-focus */
+  areas = new Map<number, Rect>();
   discardX = 0;
 
   constructor(
@@ -161,6 +163,7 @@ export class Scene {
     const poses = new Map<number, Pose>();
     const ghostSpecs: { rect: Rect; meld: Meld; step: number; scale: number; viewer: number }[] = [];
     this.meldRects.clear();
+    this.areas.clear();
 
     // ---- draw pile & discard fan ----
     const pileScale = 0.78;
@@ -207,6 +210,22 @@ export class Scene {
     fieldRects.set(h, humanField);
     panels.push({ p: h, rect: { x: 10, y: botTop + 2, w: W - 20, h: HDR } });
 
+    const box = new Map<number, Rect | null>();
+    const grow = (p: number, r: Rect) => {
+      const b = box.get(p);
+      if (!b) { box.set(p, { ...r }); return; }
+      const x2 = Math.max(b.x + b.w, r.x + r.w);
+      const y2 = Math.max(b.y + b.h, r.y + r.h);
+      b.x = Math.min(b.x, r.x);
+      b.y = Math.min(b.y, r.y);
+      b.w = x2 - b.x;
+      b.h = y2 - b.y;
+    };
+    for (const pn of panels) {
+      box.set(pn.p, null);
+      grow(pn.p, pn.p === h ? { x: 10, y: botTop + 2, w: 300, h: HDR } : { x: pn.rect.x, y: pn.rect.y, w: Math.min(pn.rect.w, 300), h: HDR });
+    }
+
     // ---- human hand (screen space: always full size at the bottom) ----
     const hh = this.sortedHand(s, h, ui);
     {
@@ -238,6 +257,7 @@ export class Scene {
       const { scale, map } = this.packField(items, rect, isHuman ? 0.85 : 0.66, isHuman ? 0.34 : 0.27);
       for (const it of items) {
         const r = map.get(it.key)!;
+        grow(p, r);
         const cw = CW * scale;
         if (it.ghost) {
           ghostSpecs.push({ rect: r, meld: it.meld, step: r.step, scale, viewer: p });
@@ -256,6 +276,16 @@ export class Scene {
           });
         });
       }
+    }
+
+    for (const pn of panels) {
+      const b = box.get(pn.p)!;
+      const hasMelds = (fieldItems.get(pn.p) ?? []).length > 0;
+      const base = hasMelds || pn.p === h ? b : pn.rect;
+      const pad = 14;
+      const w = Math.max(base.w + pad * 2, 260);
+      const hh2 = Math.max(base.h + pad * 2, 170);
+      this.areas.set(pn.p, { x: base.x + base.w / 2 - w / 2, y: base.y + base.h / 2 - hh2 / 2, w, h: hh2 });
     }
 
     // ---- everything on the pile at the very start of a deal ----
@@ -359,6 +389,7 @@ export class Scene {
       const pc = s.config.players[p];
       const d = document.createElement('div');
       d.className = 'panel' + (s.turn === p && s.phase === 'turn' ? ' active' : '') + (p === h ? ' me' : '');
+      d.dataset.p = String(p);
       d.style.cssText = `left:${pn.rect.x}px;top:${pn.rect.y}px;width:${pn.rect.w}px;height:${pn.rect.h}px;--pc:${pc.color}`;
       const badges: string[] = [];
       if (s.dealer === p) badges.push('<b class="b dealer">Dealer</b>');
