@@ -52,3 +52,8 @@ Rules engine, 3-level bots, animated table, settings, rules page, autosave/expor
 ## Known limits
 - Live site could not be loaded from the sandbox; real-phone pinch is untested.
 - Animation feel can't be judged from screenshots.
+
+## Lessons from real-device testing (phone + laptop)
+- Verified on real devices: online play works across networks (phone on mobile data ↔ laptop). Some home Wi-Fi (Spectrum Security Shield / router filtering) blocks WebRTC; the relay fallback can't beat that. Workaround: mobile data or disable the router's security filter.
+- Room code chip (`.chip.room`) is always shown in the top bar. Guests store `{code,name}` in sessionStorage (`brummy.room`) and auto-rejoin on refresh; Leave/failed join clears it. Host refresh still loses the room (host is the server).
+- Phone animation bug: the table's height changed whenever the status text wrapped, and the ResizeObserver redrew instantly (`noanim`), cancelling card flights. Fix: `#status` has a fixed height (own full-width row on phones) and the observer ignores tiny changes. Never let layout size depend on text length; `pauseAnim()` always self-clears.
