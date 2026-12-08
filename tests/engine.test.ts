@@ -449,3 +449,51 @@ describe('discarded wilds are always callable', () => {
     expect(rummyOptions(s, 2)).toHaveLength(0);
   });
 });
+
+describe('last call on a final wild discard', () => {
+  function setup() {
+    const s = blank();
+    s.hands[0] = [c(WILD, H)];
+    s.hands[1] = [c(2, C), c(5, C)];
+    s.hands[2] = [c(3, C), c(6, C)];
+    s.turn = 0; s.turnPhase = 'play';
+    return s;
+  }
+  it('discarding a wild as your last card pauses the round instead of ending it', () => {
+    const s = setup();
+    expect(applyAction(s, { type: 'discard', player: 0, cardId: c(WILD, H) }).ok).toBe(true);
+    expect(s.phase).toBe('turn');
+    expect(s.lastCall).toEqual({ player: 0, cardId: c(WILD, H) });
+    // nothing but a Rummy is allowed while it's pending
+    expect(applyAction(s, { type: 'draw', player: 1 }).ok).toBe(false);
+    expect(rummyOptions(s, 0)).toHaveLength(0); // the discarder can't call it
+    expect(rummyOptions(s, 1).length).toBeGreaterThan(0);
+  });
+  it('if nobody calls it, the discarder goes out when the window ends', () => {
+    const s = setup();
+    applyAction(s, { type: 'discard', player: 0, cardId: c(WILD, H) });
+    expect(applyAction(s, { type: 'endLastCall' }).ok).toBe(true);
+    expect(s.phase).toBe('roundOver');
+    expect(s.winner).toBe(0);
+    expect(s.lastCall).toBeNull();
+  });
+  it('if someone calls it, the discarder is floating and the game goes on', () => {
+    const s = setup();
+    applyAction(s, { type: 'discard', player: 0, cardId: c(WILD, H) });
+    const o = rummyOptions(s, 1)[0];
+    expect(applyAction(s, { type: 'rummy', player: 1, cardId: o.cardId, meldId: o.meldId, optionKey: o.optionKey }).ok).toBe(true);
+    expect(s.phase).toBe('turn');
+    expect(s.lastCall).toBeNull();
+    expect(s.floating[0]).toBe(true);
+    expect(s.hands[0]).toHaveLength(0);
+    expect(s.turn).toBe(1); // play moves on; the floater waits for their next turn
+    expect(applyAction(s, { type: 'endLastCall' }).ok).toBe(false);
+  });
+  it('a natural final discard still ends the round immediately', () => {
+    const s = setup();
+    s.hands[0] = [c(9, S)];
+    applyAction(s, { type: 'discard', player: 0, cardId: c(9, S) });
+    expect(s.phase).toBe('roundOver');
+    expect(s.lastCall).toBeNull();
+  });
+});

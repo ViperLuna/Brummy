@@ -53,7 +53,7 @@ let lastPointerType = 'mouse';
 let resizeTimer = 0;
 const speedMul = () => (prefs.speed === 'fast' ? 0.55 : prefs.speed === 'slow' ? 1.6 : 1);
 const sleep = (ms: number) => new Promise<void>((r) => window.setTimeout(r, ms));
-const isHumanTurn = () => !!state && !ui.spectate && state.phase === 'turn' && state.turn === ui.human && !ui.dealing;
+const isHumanTurn = () => !!state && !ui.spectate && state.phase === 'turn' && !state.lastCall && state.turn === ui.human && !ui.dealing;
 const isBotSeat = (p: number) => state!.config.players[p].kind === 'bot';
 const pname = (p: number) => state!.config.players[p].name;
 
@@ -72,6 +72,7 @@ function loadSave(): GameState | null {
     s.discardInfo ??= {};
     s.discardCount ??= 0;
     s.rummyOpen ??= [];
+    s.lastCall ??= null;
     return s;
   } catch { return null; }
 }
@@ -107,6 +108,7 @@ function refresh(opts: Parameters<Scene['render']>[2] = {}): void {
   scene.render(s, ui, opts);
   announceRummy(ro);
   scanBotRummy();
+  scheduleLastCall();
   btnFit.hidden = ui.cam.zoom < 1.02;
   updateHud();
   updateStatus();
@@ -131,6 +133,10 @@ function updateStatus(msg?: string): void {
 function updateStatusBase(msg?: string): void {
   const s = state!;
   if (msg) { statusEl.innerHTML = msg; return; }
+  if (s.lastCall && s.phase === 'turn') {
+    statusEl.innerHTML = `<b>Last call!</b> ${escapeHtml(pname(s.lastCall.player))} discarded a wild as ${!ui.spectate && s.lastCall.player === ui.human ? 'your' : 'their'} last card — anyone can still call Rummy on it.`;
+    return;
+  }
   if (s.phase === 'roundOver') {
     statusEl.innerHTML = !ui.spectate && s.winner === ui.human ? '<b>You went out!</b> Nice.' : `<b>${escapeHtml(pname(s.winner!))}</b> went out.`;
     return;
@@ -282,6 +288,7 @@ async function playDeal(): Promise<void> {
 // ---------------------------------------------------------------- turn driver
 function next(): void {
   if (!state) return;
+  if (state.lastCall) return; // the last-call timer decides what happens next
   if (state.phase === 'roundOver') {
     window.setTimeout(() => { if (state && state.phase === 'roundOver' && !roundModalDismissed) showRoundSummary(); }, 1200 * speedMul());
     return;
@@ -290,7 +297,7 @@ function next(): void {
 }
 
 async function botLoop(tok: number): Promise<void> {
-  while (tok === botToken && state && state.phase === 'turn' && isBotSeat(state.turn) && !ui.dealing) {
+  while (tok === botToken && state && state.phase === 'turn' && !state.lastCall && isBotSeat(state.turn) && !ui.dealing) {
     refresh();
     while (paused && tok === botToken) await sleep(120);
     await sleep(420 * speedMul());
@@ -354,7 +361,29 @@ let lastRummySig = '';
 const rummyTimers = new Map<number, number>();
 const rummySeen = new Map<number, string>();
 
+let lastCallTimer: number | undefined;
+/** The final-discard wild gives everyone a few seconds to call Rummy before the round ends. */
+function scheduleLastCall(): void {
+  const s = state;
+  if (!s || !s.lastCall || s.phase !== 'turn' || ui.dealing) {
+    if (lastCallTimer !== undefined && (!s || !s.lastCall)) { window.clearTimeout(lastCallTimer); lastCallTimer = undefined; }
+    return;
+  }
+  if (lastCallTimer !== undefined) return;
+  const fire = (): void => {
+    lastCallTimer = undefined;
+    if (!state || !state.lastCall) return;
+    if (paused) { lastCallTimer = window.setTimeout(fire, 250); return; }
+    applyAction(state, { type: 'endLastCall' });
+    save();
+    refresh();
+    next();
+  };
+  lastCallTimer = window.setTimeout(fire, 4500 * speedMul());
+}
+
 function clearRummyTimers(): void {
+  if (lastCallTimer !== undefined) { window.clearTimeout(lastCallTimer); lastCallTimer = undefined; }
   for (const id of rummyTimers.values()) window.clearTimeout(id);
   rummyTimers.clear();
   rummySeen.clear();
@@ -363,12 +392,14 @@ function clearRummyTimers(): void {
 
 function doRummy(player: number, o: RummyOption): boolean {
   if (!state) return false;
+  const wasLastCall = !!state.lastCall;
   const res = applyAction(state, { type: 'rummy', player, cardId: o.cardId, meldId: o.meldId, optionKey: o.optionKey });
   if (!res.ok) { toast(res.error, true); refresh(); return false; }
   pauseUntil = Date.now() + 900 * speedMul();
   toast(!ui.spectate && player === ui.human ? `Rummy! You took the ${cardName(o.cardId)}.` : `${pname(player)} called Rummy! (${cardName(o.cardId)})`);
   save();
   refresh();
+  if (wasLastCall && !state.lastCall) next(); // the wild was called: play carries on
   return true;
 }
 
@@ -845,6 +876,7 @@ function showMenu(): void {
       s.discardInfo ??= {};
       s.discardCount ??= 0;
       s.rummyOpen ??= [];
+      s.lastCall ??= null;
       state = s;
       save();
       resume(s);

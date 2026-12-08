@@ -20,6 +20,7 @@ function handScore(s: GameState, p: number): number {
 function evaluate(s: GameState, p: number): number {
   const base = tableScore(s, p) - handScore(s, p);
   if (s.phase === 'roundOver') return s.winner === p ? 1000 + base : base - 200;
+  if (s.lastCall) return s.lastCall.player === p ? 800 + base : base;
   if (s.floating[p]) return base + 250;
   return base;
 }
@@ -152,6 +153,7 @@ function bestPlan(s: GameState, p: number, level: Level, rng: Rng) {
 /** The next single action the bot at s.turn wants to take. */
 export function botNextAction(s: GameState): Action | null {
   if (s.phase !== 'turn') return null;
+  if (s.lastCall) return { type: 'endLastCall' };
   const p = s.turn;
   const level = s.config.players[p].level;
   const rng: Rng = { rng: (s.rng ^ (s.round * 7919) ^ (s.log.length * 104729)) | 0 };

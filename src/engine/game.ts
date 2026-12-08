@@ -30,6 +30,7 @@ export function newGame(config: Config, seed: number = Date.now()): GameState {
     mustPlay: null,
     pickedTop: null,
     floating: config.players.map(() => false),
+    lastCall: null,
     winner: null,
     roundRows: [],
     gameWinner: null,
@@ -59,6 +60,7 @@ export function startRound(s: GameState, first = false): void {
   s.firstCards = [];
   s.dealOrder = [];
   s.floating = s.config.players.map(() => false);
+  s.lastCall = null;
   s.winner = null;
   s.roundRows = [];
   s.last = null;
@@ -168,7 +170,15 @@ export function swapOptions(s: GameState, player: number) {
 
 export function applyAction(s: GameState, a: Action): Result {
   if (s.phase !== 'turn') return err('The round is over.');
+  if (a.type === 'endLastCall') {
+    if (!s.lastCall) return err('There is no last call.');
+    const w = s.lastCall.player;
+    s.lastCall = null;
+    endRound(s, w);
+    return OK;
+  }
   if (a.type === 'rummy') return callRummy(s, a);
+  if (s.lastCall) return err('Last call — waiting to see if anyone calls Rummy on that wild.');
   if (a.player !== s.turn) return err("It's not your turn.");
   const p = a.player;
   const cfg = s.config;
@@ -282,8 +292,18 @@ export function applyAction(s: GameState, a: Action): Result {
       s.discardInfo[a.cardId] = { by: p, seq: ++s.discardCount };
       s.last = { type: 'discard', player: p, cardIds: [a.cardId] };
       s.log.push(`${nm(s, p)} discarded ${cardName(a.cardId)}.`);
-      if (hand.length === 0) endRound(s, p);
-      else nextTurn(s);
+      if (hand.length === 0) {
+        // A wild is always callable, even as the final discard: give the table a moment to call it.
+        if (isWildCard(a.cardId, s.wildRank)) {
+          s.rummyOpen = claimableCards(s);
+          if (s.config.players.some((_, q) => q !== p && rummyOptions(s, q).length > 0)) {
+            s.lastCall = { player: p, cardId: a.cardId };
+            s.log.push(`Last call! ${nm(s, p)} discarded a wild as ${isYou(s, p) ? 'your' : 'their'} last card — anyone can call Rummy on it.`);
+            return OK;
+          }
+        }
+        endRound(s, p);
+      } else nextTurn(s);
       return OK;
     }
   }
@@ -342,6 +362,7 @@ function callRummy(s: GameState, a: Extract<Action, { type: 'rummy' }>): Result 
     s.hands[a.player].push(a.cardId);
     s.last = { type: 'rummy', player: a.player, cardIds: [a.cardId] };
     s.log.push(`${nm(s, a.player)} called Rummy on the wild ${cardName(a.cardId)} and took it.`);
+    settleLastCall(s, a.cardId);
     return OK;
   }
   const o = a.optionKey ? opts.find((x) => x.optionKey === a.optionKey) : opts.length === 1 ? opts[0] : undefined;
@@ -358,7 +379,18 @@ function callRummy(s: GameState, a: Extract<Action, { type: 'rummy' }>): Result 
   s.discard.splice(s.discard.indexOf(a.cardId), 1);
   s.last = { type: 'rummy', player: a.player, cardIds: [a.cardId], meldId: m.id };
   s.log.push(`${nm(s, a.player)} called Rummy! (${cardName(a.cardId)})`);
+  settleLastCall(s, a.cardId);
   return OK;
+}
+
+/** A Rummy on the last-call wild stops the discarder going out: they are left floating and wait their turn. */
+function settleLastCall(s: GameState, cardId: number): void {
+  if (!s.lastCall || s.lastCall.cardId !== cardId) return;
+  const q = s.lastCall.player;
+  s.lastCall = null;
+  s.floating[q] = true;
+  s.log.push(`${nm(s, q)} ${isYou(s, q) ? 'are' : 'is'} floating! The wild was called — try again next turn.`);
+  nextTurn(s);
 }
 
 function explainBadMeld(ids: number[], s: GameState): string {

@@ -57,6 +57,9 @@ export const RULES_HTML = `
   <li>First to the goal score wins. Set the goal to <b>0</b> for "Many Points" — play forever, and your totals are saved so you can pick up where you left off.</li>
 </ul>
 
+<h3>A wild is always callable</h3>
+<p>Any discarded wild can be called as a Rummy — even with nothing on the table. If a play will take it, it has to go there; if none will (empty table, or only full sets of 4) it goes into the caller's hand. It even works on your <i>final</i> discard: the round pauses for a few seconds of <b>Last call</b>. If someone calls the wild, you're left floating and wait for your next turn to try again. If nobody does, you win the round.</p>
+
 <h3>The deal</h3>
 <p>Each player's first card goes down face-up and decides how many more they get. The dealer's last card is flipped at the end — its rank is wild. Tap <b>Skip deal</b> (or press Esc/Space) to jump straight to the game.</p>
 

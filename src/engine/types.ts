@@ -94,6 +94,8 @@ export interface GameState {
   /** the single top card taken from the discards this turn; it can't be thrown straight back */
   pickedTop: number | null;
   floating: boolean[];
+  /** the player's final discard was a wild: the round waits briefly in case someone calls Rummy on it */
+  lastCall: { player: number; cardId: number } | null;
   winner: number | null;
   roundRows: RoundRow[];
   gameWinner: number | null;
@@ -114,7 +116,9 @@ export type Action =
   | { type: 'layoff'; player: number; meldId: number; cardIds: number[]; optionKey?: string }
   | { type: 'discard'; player: number; cardId: number }
   /** Call "Rummy!": take a playable card out of the discard fan onto an existing meld (any time) */
-  | { type: 'rummy'; player: number; cardId: number; meldId: number; optionKey?: string };
+  | { type: 'rummy'; player: number; cardId: number; meldId: number; optionKey?: string }
+  /** the last-call window ran out with no Rummy: the discarder wins the round */
+  | { type: 'endLastCall' };
 
 export type Result = { ok: true } | { ok: false; error: string };
 
