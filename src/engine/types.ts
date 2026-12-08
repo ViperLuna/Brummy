@@ -91,6 +91,8 @@ export interface GameState {
   takenCount: number;
   /** card that must be in the first play (bottom of a multi-card discard pickup) */
   mustPlay: number | null;
+  /** the single top card taken from the discards this turn; it can't be thrown straight back */
+  pickedTop: number | null;
   floating: boolean[];
   winner: number | null;
   roundRows: RoundRow[];

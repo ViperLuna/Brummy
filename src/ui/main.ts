@@ -60,7 +60,9 @@ function loadSave(): GameState | null {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return null;
     const s = JSON.parse(raw) as GameState;
-    return s && s.version === 1 && s.config && Array.isArray(s.hands) ? s : null;
+    if (!(s && s.version === 1 && s.config && Array.isArray(s.hands))) return null;
+    s.pickedTop ??= null; // saves from before this field existed
+    return s;
   } catch { return null; }
 }
 
@@ -121,6 +123,8 @@ function updateStatus(msg?: string): void {
     statusEl.innerHTML = `<b>Your turn.</b> Draw, or tap a discard to take it and all cards above it.${sw}`;
   } else if (s.mustPlay !== null) {
     statusEl.innerHTML = `<b>Your first play must use the ${cardName(s.mustPlay)}</b> (the bottom card you picked up).`;
+  } else if (s.pickedTop !== null && s.hands[ui.human].length > 1) {
+    statusEl.innerHTML = `You took the <b>${cardName(s.pickedTop)}</b> — play it or keep it, you can't discard it back. Lay down melds, then discard another card.`;
   } else if (s.hands[ui.human].length === 0) {
     statusEl.innerHTML = 'Hand empty!';
   } else {
@@ -548,6 +552,7 @@ function showMenu(): void {
     try {
       const s = JSON.parse(await f.text()) as GameState;
       if (s.version !== 1 || !s.config || !Array.isArray(s.hands)) throw new Error('bad file');
+      s.pickedTop ??= null;
       state = s;
       save();
       resume(s);

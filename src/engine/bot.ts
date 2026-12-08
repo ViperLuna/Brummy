@@ -46,16 +46,16 @@ function synergy(s: GameState, p: number, id: number): number {
 }
 
 function chooseDiscard(s: GameState, p: number, rng: Rng, noise: number): number {
-  let best = s.hands[p][0];
-  let bestScore = -Infinity;
-  // Never hand back the single card just picked up from the discards (that would just pass the turn).
-  const justTook = s.takenCount === 1 && s.last?.type === 'take' ? s.last.cardIds[0] : -1;
   const hand = s.hands[p];
-  const canAvoid = hand.some((id) => id !== justTook && !isWildCard(id, s.wildRank));
-  for (const id of hand) {
-    if (isWildCard(id, s.wildRank)) continue;
-    if (canAvoid && id === justTook) continue;
-    const sc = cardPoints(id, s.wildRank, s.config.points) - synergy(s, p, id) * 7 + nextRandom(rng) * noise;
+  // Rules: the single card just taken from the discards can't go straight back (unless it's all we hold).
+  const legal = hand.filter((id) => !(id === s.pickedTop && hand.length > 1));
+  const pool = legal.filter((id) => !isWildCard(id, s.wildRank));
+  const cands = pool.length ? pool : legal;
+  let best = cands[0];
+  let bestScore = -Infinity;
+  for (const id of cands) {
+    const wild = isWildCard(id, s.wildRank) ? 1000 : 0;
+    const sc = cardPoints(id, s.wildRank, s.config.points) - synergy(s, p, id) * 7 + nextRandom(rng) * noise - wild;
     if (sc > bestScore) { bestScore = sc; best = id; }
   }
   return best;

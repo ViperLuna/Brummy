@@ -28,6 +28,7 @@ export function newGame(config: Config, seed: number = Date.now()): GameState {
     turnPhase: 'start',
     takenCount: 0,
     mustPlay: null,
+    pickedTop: null,
     floating: config.players.map(() => false),
     winner: null,
     roundRows: [],
@@ -59,6 +60,7 @@ export function startRound(s: GameState, first = false): void {
   s.roundRows = [];
   s.last = null;
   s.mustPlay = null;
+  s.pickedTop = null;
   s.takenCount = 0;
   s.turnPhase = 'start';
 
@@ -104,6 +106,7 @@ function nextTurn(s: GameState): void {
   s.turnPhase = 'start';
   s.takenCount = 0;
   s.mustPlay = null;
+  s.pickedTop = null;
 }
 
 function afterPlay(s: GameState, p: number): void {
@@ -186,6 +189,7 @@ export function applyAction(s: GameState, a: Action): Result {
       s.turnPhase = 'play';
       s.takenCount = 0;
       s.mustPlay = null;
+      s.pickedTop = null;
       s.last = { type: 'draw', player: p, cardIds: [c] };
       s.log.push(`${nm(s, p)} drew a card.`);
       return OK;
@@ -199,6 +203,7 @@ export function applyAction(s: GameState, a: Action): Result {
       s.turnPhase = 'play';
       s.takenCount = taken.length;
       s.mustPlay = taken.length > 1 ? taken[0] : null;
+      s.pickedTop = taken.length === 1 ? taken[0] : null;
       s.last = { type: 'take', player: p, cardIds: taken };
       s.log.push(`${nm(s, p)} took ${taken.length} from the discards.`);
       return OK;
@@ -258,6 +263,11 @@ export function applyAction(s: GameState, a: Action): Result {
       if (s.turnPhase !== 'play') return err('Draw first.');
       if (s.mustPlay !== null) return err(`You must play ${cardName(s.mustPlay)} before you can discard.`);
       if (!hand.includes(a.cardId)) return err("You don't hold that card.");
+      // Taking the top discard is not a free pass: you can't throw that same card straight back
+      // (unless it's literally all you have, e.g. a floating player).
+      if (s.pickedTop === a.cardId && hand.length > 1) {
+        return err(`You can't discard the ${cardName(a.cardId)} you just took from the discards. Play it or keep it, and discard something else.`);
+      }
       hand.splice(hand.indexOf(a.cardId), 1);
       s.discard.push(a.cardId);
       s.last = { type: 'discard', player: p, cardIds: [a.cardId] };

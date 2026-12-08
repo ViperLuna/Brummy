@@ -14,7 +14,7 @@ export const RULES_HTML = `
 <ul>
   <li><b>Optional swap first:</b> if you hold the real card a wild is standing in for, you can swap it for the wild before you draw. Swapping isn't a draw, and you can't play off it until you've drawn. You can swap as many times as you like.</li>
   <li><b>Draw one</b> from the pile (then play or just discard), <b>or take from the discards</b>: you pick a card in the fan and take it plus every card on top of it.</li>
-  <li>Take only the top card and you can discard straight away. Take more than one and your <b>first play must use the bottom card you picked up</b>.</li>
+  <li>Take only the top card and you can discard straight away (just not that same card — it stays in your hand). Take more than one and your <b>first play must use the bottom card you picked up</b>.</li>
   <li>Play as much as you can: lay down runs and sets, or add to anyone's runs and sets. Then <b>discard one card</b> to end your turn.</li>
 </ul>
 

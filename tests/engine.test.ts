@@ -175,6 +175,30 @@ describe('turn flow', () => {
     expect(applyAction(s, { type: 'meld', player: 0, cardIds: [c(10, H), c(11, H), c(13, D)] }).ok).toBe(false);
     expect(applyAction(s, { type: 'meld', player: 0, cardIds: [c(9, H), c(10, H), c(11, H)] }).ok).toBe(true);
   });
+  it('taking only the top discard does not let you throw that same card back', () => {
+    const s = blank();
+    s.discard = [c(9, H), c(13, D)];
+    s.hands[0] = [c(2, S), c(3, S)];
+    expect(applyAction(s, { type: 'take', player: 0, index: 1 }).ok).toBe(true);
+    const bad = applyAction(s, { type: 'discard', player: 0, cardId: c(13, D) });
+    expect(bad.ok).toBe(false);
+    expect(s.turn).toBe(0);
+    expect(applyAction(s, { type: 'discard', player: 0, cardId: c(2, S) }).ok).toBe(true);
+    expect(s.discard[s.discard.length - 1]).toBe(c(2, S));
+    expect(s.turn).toBe(1);
+    // ...but a drawn card (from the pile) may be discarded straight away
+    expect(applyAction(s, { type: 'draw', player: 1 }).ok).toBe(true);
+    const drawn = s.last!.cardIds[0];
+    expect(applyAction(s, { type: 'discard', player: 1, cardId: drawn }).ok).toBe(true);
+  });
+  it('a floating player who takes the top card may still discard it to go out', () => {
+    const s = blank();
+    s.discard = [c(13, D)];
+    s.hands[0] = [];
+    expect(applyAction(s, { type: 'take', player: 0, index: 0 }).ok).toBe(true);
+    expect(applyAction(s, { type: 'discard', player: 0, cardId: c(13, D) }).ok).toBe(true);
+    expect(s.phase).toBe('roundOver');
+  });
   it('drawing one card lets you discard immediately', () => {
     const s = blank();
     s.hands[0] = [c(2, S), c(9, H)];
