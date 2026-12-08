@@ -28,6 +28,7 @@ const btnSort = $<HTMLButtonElement>('btnSort');
 const btnRummy = $<HTMLButtonElement>('btnRummy');
 const btnPause = $<HTMLButtonElement>('btnPause');
 const btnShow = $<HTMLButtonElement>('btnShow');
+const btnSkip = $<HTMLButtonElement>('btnSkip');
 
 const prefs: Prefs = (() => {
   try { return { speed: 'normal', sort: 'suit', config: null, ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') }; }
@@ -117,7 +118,7 @@ function updateHud(): void {
   const goal = s.config.goal === 0 ? 'Many Points (endless)' : `First to ${s.config.goal}`;
   hudEl.innerHTML =
     `<span class="chip rd">Round ${s.round}</span>` +
-    `<span class="chip wildchip">Wild: ${rankLabel(s.wildRank)}s</span>` +
+    `<span class="chip wildchip">Wild: ${ui.dealing && !ui.reveal.has(s.dealOrder[s.dealOrder.length - 1].card) ? '?' : rankLabel(s.wildRank) + 's'}</span>` +
     `<span class="chip">${escapeHtml(pname(s.dealer))} dealt</span>` +
     `<span class="chip">${goal}</span>`;
 }
@@ -134,7 +135,7 @@ function updateStatusBase(msg?: string): void {
     statusEl.innerHTML = !ui.spectate && s.winner === ui.human ? '<b>You went out!</b> Nice.' : `<b>${escapeHtml(pname(s.winner!))}</b> went out.`;
     return;
   }
-  if (ui.dealing) { statusEl.innerHTML = `<b>${escapeHtml(pname(s.dealer))}</b> is dealing…`; return; }
+  if (ui.dealing) { statusEl.innerHTML = `<b>${escapeHtml(pname(s.dealer))}</b> ${!ui.spectate && s.dealer === ui.human ? 'are' : 'is'} dealing…`; return; }
   if (ui.spectate || s.turn !== ui.human) { statusEl.innerHTML = paused ? '<b>Paused.</b> Press Resume to keep watching.' : `<b>${escapeHtml(pname(s.turn))}</b> is thinking…`; return; }
   if (s.turnPhase === 'start') {
     const sw = ui.swappable.size ? ' <b>Glowing wilds</b> can be swapped.' : '';
@@ -195,6 +196,15 @@ function updateButtons(): void {
 }
 
 // ---------------------------------------------------------------- dealing animation
+/** Waits `ms`, or until the viewer skips the deal. Resolves true if skipped. */
+let skipDeal: (() => void) | null = null;
+function dealWait(ms: number): Promise<boolean> {
+  return new Promise<boolean>((res) => {
+    const t = window.setTimeout(() => { skipDeal = null; res(false); }, ms);
+    skipDeal = () => { window.clearTimeout(t); skipDeal = null; res(true); };
+  });
+}
+
 async function playDeal(): Promise<void> {
   const s = state!;
   clearRummyTimers();
@@ -202,23 +212,65 @@ async function playDeal(): Promise<void> {
   const tok = ++botToken;
   ui.dealing = true;
   ui.selected.clear();
-  ui.reveal = new Set([...s.firstCards, s.dealOrder[s.dealOrder.length - 1].card]);
+  const wildCard = s.dealOrder[s.dealOrder.length - 1].card;
+  // Everyone's first card is dealt face-up; the dealer's last card stays hidden until the wild reveal.
+  ui.reveal = new Set(s.firstCards.filter((c) => c !== wildCard));
   roundModalDismissed = false;
   refresh({ allOnPile: true });
+  btnSkip.hidden = false;
   await sleep(60);
-  const total = s.dealOrder.length;
-  const per = Math.min(75, 2600 / total) * speedMul();
-  const delays = new Map<number, number>();
-  s.dealOrder.forEach((d, i) => delays.set(d.card, Math.round(i * per)));
-  const end = Math.round(total * per);
-  delays.set(s.discard[s.discard.length - 1], end + 150);
-  refresh({ delays });
-  await sleep(end + 1700 * speedMul());
   if (tok !== botToken) return;
-  ui.reveal = new Set();
-  ui.dealing = false;
-  refresh();
-  await sleep(500 * speedMul());
+
+  // Timeline: for each player, lay their face-up card, pause (the dealer "counts"),
+  // then deal that many cards, then move on to the next player.
+  const mul = speedMul();
+  const flight = 600 * mul;
+  const hold = 420 * mul;
+  const gap = 150 * mul;
+  const extras = s.dealOrder.filter((d) => !d.faceUp || d.card === wildCard).length;
+  const step = Math.min(110, 2200 / Math.max(1, extras)) * mul;
+  const delays = new Map<number, number>();
+  let t = 0;
+  let i = 0;
+  const order = s.dealOrder;
+  while (i < order.length) {
+    const to = order[i].to;
+    delays.set(order[i].card, Math.round(t)); // the face-up card
+    i++;
+    t += flight + hold;
+    let k = 0;
+    while (i < order.length && order[i].to === to && order[i].card !== s.firstCards[to]) {
+      delays.set(order[i].card, Math.round(t + k * step));
+      k++; i++;
+    }
+    t += (k > 0 ? (k - 1) * step + flight * 0.6 : 0) + gap;
+  }
+  const revealAt = t + flight * 0.4;
+  delays.set(s.discard[s.discard.length - 1], Math.round(revealAt + 1000 * mul));
+  refresh({ delays });
+
+  let skipped = await dealWait(revealAt);
+  if (tok !== botToken) { btnSkip.hidden = true; return; }
+  if (!skipped) {
+    ui.reveal.add(wildCard); // flip the dealer's last card: its rank is wild
+    refresh();
+    skipped = await dealWait(1900 * mul);
+    if (tok !== botToken) { btnSkip.hidden = true; return; }
+  }
+  btnSkip.hidden = true;
+  if (skipped) {
+    tableEl.classList.add('noanim');
+    ui.reveal = new Set();
+    ui.dealing = false;
+    refresh();
+    window.setTimeout(() => tableEl.classList.remove('noanim'), 80);
+  } else {
+    ui.reveal = new Set();
+    ui.dealing = false;
+    refresh();
+  }
+  await sleep((skipped ? 150 : 500) * mul);
+  if (tok !== botToken) return;
   next();
 }
 
@@ -643,6 +695,8 @@ btnMeld.onclick = () => {
   layDown();
 };
 btnDiscard.onclick = discardSelected;
+btnSkip.onclick = () => skipDeal?.();
+window.addEventListener('keydown', (e) => { if (skipDeal && (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); skipDeal(); } });
 btnPause.onclick = () => { paused = !paused; refresh(); };
 btnShow.onclick = () => { ui.showHands = !ui.showHands; refresh(); };
 btnClear.onclick = () => { ui.selected.clear(); closeChooser(); refresh(); };

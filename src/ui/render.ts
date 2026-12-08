@@ -348,6 +348,7 @@ export class Scene {
       if (ui.reveal.has(id)) up = true;
       if (opts.allOnPile) up = false;
       el.style.transitionDelay = (opts.delays?.get(id) ?? 0) + 'ms';
+      el.style.setProperty('--fdelay', (opts.delays?.get(id) ?? 0) + 'ms');
       const cx = p.screen ? p.x : cam.px + p.x * S;
       const cy = p.screen ? p.y : cam.py + p.y * S;
       const sc = p.screen ? p.scale : p.scale * k;

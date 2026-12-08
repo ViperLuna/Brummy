@@ -57,6 +57,9 @@ export const RULES_HTML = `
   <li>First to the goal score wins. Set the goal to <b>0</b> for "Many Points" — play forever, and your totals are saved so you can pick up where you left off.</li>
 </ul>
 
+<h3>The deal</h3>
+<p>Each player's first card goes down face-up and decides how many more they get. The dealer's last card is flipped at the end — its rank is wild. Tap <b>Skip deal</b> (or press Esc/Space) to jump straight to the game.</p>
+
 <h3>Watch mode</h3>
 <p>Tick <b>Just watch</b> in New game to sit back and let 2–6 bots play each other. Pause or resume whenever you like, flip on <b>Show hands</b> to see what everyone's holding, and tap any area to zoom in. When a round ends you decide when the next one is dealt.</p>
 

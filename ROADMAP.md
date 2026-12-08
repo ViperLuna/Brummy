@@ -19,7 +19,7 @@ Engine is pure and JSON-serializable (`src/engine`), UI is in `src/ui`. Tests: `
 - "Table" = each player's own area.
 
 ## Done
-Rules engine, 3-level bots, animated table, settings, rules page, autosave/export/import, Rummy calls, mobile pan/pinch/zoom + tap-to-focus + shrink button, hand pinned at bottom, drag-to-rearrange hand, **Watch mode** (all-bot games, pause, show hands, click-to-continue).
+Rules engine, 3-level bots, animated table, settings, rules page, autosave/export/import, Rummy calls, mobile pan/pinch/zoom + tap-to-focus + shrink button, hand pinned at bottom, drag-to-rearrange hand, **Watch mode** (all-bot games, pause, show hands, click-to-continue), **animated deal** (each player's face-up card lands, short pause, then their cards; dealer's last card flips to reveal the wild; skippable via button or Esc/Space/Enter).
 
 ## Wanted next
 1. **Online multiplayer via WebRTC** (high priority to Viper). Host-authoritative; clients send actions, host runs `applyAction`. Sorting stays local.
