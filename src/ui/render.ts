@@ -379,8 +379,10 @@ export class Scene {
       const z = p.zone;
       const prev = this.prevZone.get(key);
       if (prev !== undefined && prev !== z && !roundChanged) {
+        // fly above everything, then settle into the real layer before landing so nothing pops at the end
+        const dur = (parseFloat(document.documentElement.style.getPropertyValue('--dur')) || 0.6) * 1000;
         el.classList.add('moving');
-        window.setTimeout(() => el.classList.remove('moving'), 900);
+        window.setTimeout(() => el.classList.remove('moving'), Math.max(120, dur * 0.5));
       }
       this.prevZone.set(key, z);
       const info = p.info;
