@@ -162,6 +162,11 @@ function refresh(opts: Parameters<Scene['render']>[2] = {}): void {
   updateButtons();
 }
 
+const ROOM_KEY = 'brummy.room';
+let guestRoom = '';
+function roomCodeNow(): string { return role === 'host' && hostSes ? hostSes.code : role === 'guest' ? guestRoom : ''; }
+function forgetRoom(): void { try { sessionStorage.removeItem(ROOM_KEY); } catch { /* ignore */ } }
+
 function updateHud(): void {
   const s = state!;
   const goal = s.config.goal === 0 ? 'Many Points (endless)' : `First to ${s.config.goal}`;
@@ -170,6 +175,7 @@ function updateHud(): void {
     `<span class="chip wildchip">Wild: ${ui.dealing && !ui.reveal.has(s.dealOrder[s.dealOrder.length - 1].card) ? '?' : rankLabel(s.wildRank) + 's'}</span>` +
     `<span class="chip">${escapeHtml(pname(s.dealer))} dealt</span>` +
     `<span class="chip">${goal}</span>` +
+    (roomCodeNow() ? `<span class="chip room" title="Room code — friends join with this">Room ${roomCodeNow()}</span>` : '') +
     (turnClock ? (() => { const left = Math.max(0, Math.ceil((turnClock.end - Date.now()) / 1000)); return `<span class="chip timer${left <= 10 ? ' low' : ''}">⏱ ${escapeHtml(pname(turnClock.seat))} ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}</span>`; })() : '');
 }
 
@@ -1398,7 +1404,9 @@ function showJoinForm(error = '', code = '', name = savedName()): void {
 }
 
 let guestLobbyOpen = false;
+let joinWaitOpen = false;
 async function joinGame(code: string, name: string): Promise<void> {
+  joinWaitOpen = true;
   const wait = showModal('<h2>Connecting…</h2><p class="sub" id="cStatus">Looking for that room.</p>');
   const setStatus = (s: string) => { const el = wait.querySelector('#cStatus'); if (el) el.textContent = s; };
   try {
@@ -1416,16 +1424,18 @@ async function joinGame(code: string, name: string): Promise<void> {
       onTimer: (seat, ms) => { turnClock = seat === null ? null : { seat, end: Date.now() + ms }; if (state) updateHud(); },
       onClosed: (reason) => {
         const sh = showModal(`<h2>Disconnected</h2><p>${escapeHtml(reason)}</p><div class="foot"><button class="primary" id="dOk">OK</button></div>`);
-        sh.querySelector<HTMLElement>('#dOk')!.onclick = () => location.reload();
+        sh.querySelector<HTMLElement>('#dOk')!.onclick = () => { forgetRoom(); location.reload(); };
       },
     }, setStatus);
-  } catch (e) { showJoinForm((e as Error).message, code, name); return; }
+  } catch (e) { joinWaitOpen = false; forgetRoom(); showJoinForm((e as Error).message, code, name); return; }
   botToken++;
   clearRummyTimers();
   resetChat();
   turnClock = null;
   void keepAwake();
   role = 'guest';
+  guestRoom = code;
+  try { sessionStorage.setItem(ROOM_KEY, JSON.stringify({ code, name })); } catch { /* ignore */ }
 }
 
 function renderGuestLobby(l: LobbyInfo): void {
@@ -1436,7 +1446,7 @@ function renderGuestLobby(l: LobbyInfo): void {
   const sh = showModal(`<h2>${l.started ? 'Starting…' : 'Waiting for the host'}</h2><ul class="plist">${rows}</ul>
     <p class="sub">The game begins when the host presses Start.</p>
     <div class="foot"><button id="oLeave" class="ghostbtn">Leave</button></div>`);
-  sh.querySelector<HTMLElement>('#oLeave')!.onclick = () => { guestSes?.leave(); location.reload(); };
+  sh.querySelector<HTMLElement>('#oLeave')!.onclick = () => { guestSes?.leave(); forgetRoom(); location.reload(); };
 }
 
 function applyView(v: PlayerView, deal: boolean): void {
@@ -1448,7 +1458,7 @@ function applyView(v: PlayerView, deal: boolean): void {
   ui.human = v.seat;
   ui.spectate = false;
   ui.showHands = false;
-  if (guestLobbyOpen) { guestLobbyOpen = false; hideModal(); }
+  if (guestLobbyOpen || joinWaitOpen) { guestLobbyOpen = false; joinWaitOpen = false; hideModal(); }
   if (sameRound && prev) {
     for (const line of state.log.slice(prev.log.length).filter((l) => /Rummy|floating|Last call|swapped/.test(l)).slice(-2)) toast(line);
   }
@@ -1464,7 +1474,7 @@ function showOnlineStatus(): void {
     const sh = showModal(`<h2>Online game</h2><p class="sub">You are connected to the host's table.</p>
       <div class="foot"><button id="oBack" class="ghostbtn">Back</button><button id="oLeave">Leave game</button></div>`);
     sh.querySelector<HTMLElement>('#oBack')!.onclick = () => showMenu();
-    sh.querySelector<HTMLElement>('#oLeave')!.onclick = () => { guestSes?.leave(); location.reload(); };
+    sh.querySelector<HTMLElement>('#oLeave')!.onclick = () => { guestSes?.leave(); forgetRoom(); location.reload(); };
     return;
   }
   const h = hostSes;
@@ -1503,7 +1513,12 @@ function endOnline(): void {
 // ---------------------------------------------------------------- boot
 window.requestAnimationFrame(() => {
   const saved = loadSave();
-  if (saved) {
+  let room: { code: string; name: string } | null = null;
+  try { room = JSON.parse(sessionStorage.getItem(ROOM_KEY) || 'null'); } catch { /* ignore */ }
+  if (room && room.code) {
+    // this tab was in someone else's room: go straight back to it
+    void joinGame(room.code, room.name || savedName());
+  } else if (saved) {
     resume(saved);
     showMenu();
   } else {

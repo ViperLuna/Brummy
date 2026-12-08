@@ -134,7 +134,7 @@ summary { cursor: pointer; color: #cfe9dc; }
   .brand { display: none; }
   #bar { gap: 6px; padding: 5px 8px; min-height: 36px; }
   #hud { font-size: 11px; flex-wrap: nowrap; gap: 4px; }
-  #hud .chip:not(.wildchip):not(.rd) { display: none; }
+  #hud .chip:not(.wildchip):not(.rd):not(.room) { display: none; }
   .ghostbtn { padding: 3px 8px; font-size: 12px; }
   #status { font-size: 11.5px; line-height: 1.2; }
   #actions { gap: 6px; padding-left: 8px; padding-right: 8px; }
@@ -199,5 +199,6 @@ summary { cursor: pointer; color: #cfe9dc; }
 #chatForm { display: flex; gap: 6px; padding: 6px; border-top: 1px solid rgba(255,255,255,.12); }
 #chatForm input { flex: 1; min-width: 0; padding: 7px 9px; border-radius: 8px; border: 1px solid rgba(255,255,255,.2); background: rgba(0,0,0,.35); color: #fff; font-size: 14px; }
 
+.chip.room { background: rgba(244,197,66,.18); color: #f4c542; font-weight: 700; letter-spacing: .08em; }
 .chip.timer { background: rgba(0,0,0,.35); }
 .chip.timer.low { background: #8a1f3d; color: #fff; animation: rpulse .9s infinite; }
