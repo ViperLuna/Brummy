@@ -379,10 +379,11 @@ export class Scene {
       const z = p.zone;
       const prev = this.prevZone.get(key);
       if (prev !== undefined && prev !== z && !roundChanged) {
-        // fly above everything, then settle into the real layer before landing so nothing pops at the end
+        // fly above everything. Into a hand (a draw) it stays on top a beat after landing so you can see the card;
+        // everywhere else it settles into its real layer before landing so nothing pops at the end
         const dur = (parseFloat(document.documentElement.style.getPropertyValue('--dur')) || 0.6) * 1000;
         el.classList.add('moving');
-        window.setTimeout(() => { el.classList.remove('moving'); el.style.zIndex = el.dataset.z ?? ''; }, Math.max(120, dur * 0.5));
+        window.setTimeout(() => { el.classList.remove('moving'); el.style.zIndex = el.dataset.z ?? ''; }, Math.max(120, dur * (z.startsWith('hand:') ? 1.5 : 0.5)));
       }
       this.prevZone.set(key, z);
       const info = p.info;
