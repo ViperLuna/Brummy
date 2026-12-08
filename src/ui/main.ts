@@ -216,7 +216,7 @@ async function playDeal(): Promise<void> {
   // Everyone's first card is dealt face-up; the dealer's last card stays hidden until the wild reveal.
   ui.reveal = new Set(s.firstCards.filter((c) => c !== wildCard));
   roundModalDismissed = false;
-  refresh({ allOnPile: true });
+  refresh({ allOnPile: true, pileAt: s.dealer });
   btnSkip.hidden = false;
   await sleep(60);
   if (tok !== botToken) return;
@@ -246,15 +246,20 @@ async function playDeal(): Promise<void> {
     t += (k > 0 ? (k - 1) * step + flight * 0.6 : 0) + gap;
   }
   const revealAt = t + flight * 0.4;
-  delays.set(s.discard[s.discard.length - 1], Math.round(revealAt + 1000 * mul));
-  refresh({ delays });
+  refresh({ delays, holdRest: true, pileAt: s.dealer });
 
   let skipped = await dealWait(revealAt);
   if (tok !== botToken) { btnSkip.hidden = true; return; }
   if (!skipped) {
     ui.reveal.add(wildCard); // flip the dealer's last card: its rank is wild
-    refresh();
-    skipped = await dealWait(1900 * mul);
+    refresh({ holdRest: true, pileAt: s.dealer });
+    skipped = await dealWait(1700 * mul);
+    if (tok !== botToken) { btnSkip.hidden = true; return; }
+  }
+  if (!skipped) {
+    // the deck slides to its spot, then the top card is drawn and turned up
+    refresh({ holdDiscard: true });
+    skipped = await dealWait(850 * mul);
     if (tok !== botToken) { btnSkip.hidden = true; return; }
   }
   btnSkip.hidden = true;
@@ -269,7 +274,7 @@ async function playDeal(): Promise<void> {
     ui.dealing = false;
     refresh();
   }
-  await sleep((skipped ? 150 : 500) * mul);
+  await sleep((skipped ? 150 : 700) * mul);
   if (tok !== botToken) return;
   next();
 }

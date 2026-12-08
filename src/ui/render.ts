@@ -42,8 +42,14 @@ export interface ZoneInfo {
 
 export interface RenderOpts {
   delays?: Map<number, number>;
-  /** put every card on the draw pile (start of a deal) */
+  /** put every card on the deck (start of a deal) */
   allOnPile?: boolean;
+  /** the deck sits at this player's seat while dealing */
+  pileAt?: number;
+  /** only the undealt cards (draw pile + the card that will be turned up) stay on the deck */
+  holdRest?: boolean;
+  /** the draw pile has slid to its spot; the future discard still sits on top of it */
+  holdDiscard?: boolean;
 }
 
 export interface Rect { x: number; y: number; w: number; h: number }
@@ -315,11 +321,24 @@ export class Scene {
     }
 
     // ---- everything on the pile at the very start of a deal ----
-    if (opts.allOnPile) {
+    if (opts.allOnPile || opts.holdRest || opts.holdDiscard) {
+      let spot: { x: number; y: number; scale: number; screen: boolean } = { x: drawX, y: midY, scale: pileScale, screen: false };
+      if (opts.pileAt !== undefined && !opts.holdDiscard) {
+        if (opts.pileAt === h) {
+          spot = { x: humanHand.x + humanHand.w / 2, y: humanHand.y + humanHand.h - CHs / 2 - 12 - CHs * 0.6, scale: 0.85, screen: true };
+        } else {
+          const a = this.areas.get(opts.pileAt);
+          if (a) spot = { x: a.x + a.w / 2, y: a.y + a.h * 0.62, scale: pileScale, screen: false };
+        }
+      }
+      const top = s.discard[s.discard.length - 1];
+      const rest = new Set<number>([...s.draw, ...(top === undefined ? [] : [top])]);
       for (const [id, pz] of poses) {
-        const dp = poses.get(s.draw[0] ?? id) ?? pz;
-        poses.set(id, { ...pz, x: drawX, y: midY, rot: 0, scale: pileScale, z: pz.z < 150 ? pz.z : 1, zone: 'draw', info: { zone: 'draw' }, opacity: 1, screen: false });
-        void dp;
+        if ((opts.holdRest || opts.holdDiscard) && !opts.allOnPile) {
+          if (opts.holdDiscard ? id !== top : !rest.has(id)) continue;
+        }
+        const z = id === top ? 1 + s.draw.length : pz.z < 150 ? pz.z : 1;
+        poses.set(id, { ...pz, x: spot.x, y: spot.y, rot: 0, scale: spot.scale, z, zone: 'draw', info: { zone: 'draw' }, opacity: 1, screen: spot.screen });
       }
     }
 
@@ -445,7 +464,7 @@ export class Scene {
       this.zonesLayer.appendChild(d);
     };
     const labH = 15 / S;
-    lab(drawX, midY - (CH * pileScale) / 2 - labH - 2, `Draw ${s.draw.length}`, 'c');
+    if (opts.pileAt === undefined || opts.holdDiscard) lab(drawX, midY - (CH * pileScale) / 2 - labH - 2, `Draw ${s.draw.length}`, 'c');
     lab(discStart, midY + (CH * pileScale) / 2 + 3, `Discards ${s.discard.length}`, 'l');
     void cyc;
   }
