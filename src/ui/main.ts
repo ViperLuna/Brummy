@@ -339,7 +339,7 @@ function next(): void {
   if (!state) return;
   if (state.lastCall) return; // the last-call timer decides what happens next
   if (state.phase === 'roundOver') {
-    window.setTimeout(() => { if (state && state.phase === 'roundOver' && !roundModalDismissed) showRoundSummary(); }, 1200 * speedMul());
+    window.setTimeout(() => { if (state && state.phase === 'roundOver' && !roundModalDismissed && modal.hidden) showRoundSummary(); }, 1200 * speedMul());
     return;
   }
   if (role === 'guest') return; // the host drives bots and timers
