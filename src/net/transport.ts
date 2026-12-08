@@ -1,0 +1,154 @@
+/**
+ * A tiny connection abstraction so the game can talk over PeerJS (real play) or
+ * BroadcastChannel (two tabs on one machine; used by tests and handy for demos).
+ */
+export interface Conn {
+  send(msg: unknown): void;
+  close(): void;
+  /** register handlers; called once */
+  on(h: { message?: (m: unknown) => void; close?: () => void }): void;
+}
+
+export interface HostEndpoint {
+  code: string;
+  onConnection(cb: (c: Conn) => void): void;
+  close(): void;
+}
+
+export type TransportKind = 'peer' | 'local';
+
+const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+export function makeCode(len = 5, rand: () => number = Math.random): string {
+  let s = '';
+  for (let i = 0; i < len; i++) s += ALPHABET[Math.floor(rand() * ALPHABET.length)];
+  return s;
+}
+export const normalizeCode = (c: string): string => c.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+const PEER_PREFIX = 'brummy-';
+
+// ---------------------------------------------------------------- PeerJS
+function wrapPeerConn(conn: import('peerjs').DataConnection): Conn {
+  let handlers: { message?: (m: unknown) => void; close?: () => void } = {};
+  conn.on('data', (d) => handlers.message?.(d));
+  conn.on('close', () => handlers.close?.());
+  conn.on('error', () => handlers.close?.());
+  return {
+    send: (m) => { try { conn.send(m); } catch { /* connection already gone */ } },
+    close: () => { try { conn.close(); } catch { /* ignore */ } },
+    on: (h) => { handlers = h; },
+  };
+}
+
+async function peerHost(): Promise<HostEndpoint> {
+  const { Peer } = await import('peerjs');
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const code = makeCode();
+    const peer = new Peer(PEER_PREFIX + code, { debug: 0 });
+    const ok = await new Promise<boolean>((resolve, reject) => {
+      const timer = window.setTimeout(() => reject(new Error('Could not reach the matchmaking server (timed out).')), 12000);
+      peer.on('open', () => { window.clearTimeout(timer); resolve(true); });
+      peer.on('error', (e: { type?: string; message?: string }) => {
+        window.clearTimeout(timer);
+        if (e.type === 'unavailable-id') resolve(false); // code taken: try another
+        else reject(new Error(e.message || 'Could not reach the matchmaking server.'));
+      });
+    }).catch((e) => { peer.destroy(); throw e; });
+    if (!ok) { peer.destroy(); continue; }
+    let cb: (c: Conn) => void = () => {};
+    peer.on('connection', (conn) => {
+      conn.on('open', () => cb(wrapPeerConn(conn)));
+    });
+    return { code, onConnection: (f) => { cb = f; }, close: () => peer.destroy() };
+  }
+  throw new Error('Could not create a room code. Try again.');
+}
+
+async function peerJoin(code: string): Promise<Conn> {
+  const { Peer } = await import('peerjs');
+  const peer = new Peer({ debug: 0 });
+  await new Promise<void>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error('Could not reach the matchmaking server (timed out).')), 12000);
+    peer.on('open', () => { window.clearTimeout(timer); resolve(); });
+    peer.on('error', (e: { message?: string }) => { window.clearTimeout(timer); reject(new Error(e.message || 'Could not reach the matchmaking server.')); });
+  }).catch((e) => { peer.destroy(); throw e; });
+  const conn = peer.connect(PEER_PREFIX + code, { reliable: true, serialization: 'json' });
+  await new Promise<void>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new Error('No game found with that code (or the connection was blocked).')), 12000);
+    conn.on('open', () => { window.clearTimeout(timer); resolve(); });
+    peer.on('error', (e: { type?: string }) => {
+      window.clearTimeout(timer);
+      reject(new Error(e.type === 'peer-unavailable' ? 'No game found with that code.' : 'Could not connect to that game.'));
+    });
+  }).catch((e) => { peer.destroy(); throw e; });
+  const c = wrapPeerConn(conn);
+  const close = c.close;
+  c.close = () => { close(); peer.destroy(); };
+  return c;
+}
+
+// ---------------------------------------------------------------- BroadcastChannel (same browser)
+interface Envelope { room: string; to: string; from: string; kind: 'hello' | 'ack' | 'msg' | 'bye'; m?: unknown }
+
+function localHost(code: string): HostEndpoint {
+  const ch = new BroadcastChannel('brummy-local-' + code);
+  const conns = new Map<string, { handlers: { message?: (m: unknown) => void; close?: () => void } }>();
+  let cb: (c: Conn) => void = () => {};
+  ch.onmessage = (ev: MessageEvent<Envelope>) => {
+    const e = ev.data;
+    if (e.to !== 'host') return;
+    if (e.kind === 'hello') {
+      const entry = { handlers: {} as { message?: (m: unknown) => void; close?: () => void } };
+      conns.set(e.from, entry);
+      ch.postMessage({ room: code, to: e.from, from: 'host', kind: 'ack' } satisfies Envelope);
+      cb({
+        send: (m) => ch.postMessage({ room: code, to: e.from, from: 'host', kind: 'msg', m } satisfies Envelope),
+        close: () => { ch.postMessage({ room: code, to: e.from, from: 'host', kind: 'bye' } satisfies Envelope); conns.delete(e.from); },
+        on: (h) => { entry.handlers = h; },
+      });
+    } else if (e.kind === 'msg') conns.get(e.from)?.handlers.message?.(e.m);
+    else if (e.kind === 'bye') { conns.get(e.from)?.handlers.close?.(); conns.delete(e.from); }
+  };
+  return {
+    code,
+    onConnection: (f) => { cb = f; },
+    close: () => {
+      for (const id of conns.keys()) ch.postMessage({ room: code, to: id, from: 'host', kind: 'bye' } satisfies Envelope);
+      conns.clear();
+      ch.close();
+    },
+  };
+}
+
+function localJoin(code: string): Promise<Conn> {
+  return new Promise<Conn>((resolve, reject) => {
+    const ch = new BroadcastChannel('brummy-local-' + code);
+    const me = 'g' + Math.random().toString(36).slice(2, 10);
+    let handlers: { message?: (m: unknown) => void; close?: () => void } = {};
+    let opened = false;
+    const timer = setTimeout(() => { ch.close(); reject(new Error('No game found with that code.')); }, 4000);
+    ch.onmessage = (ev: MessageEvent<Envelope>) => {
+      const e = ev.data;
+      if (e.to !== me) return;
+      if (e.kind === 'ack' && !opened) {
+        opened = true;
+        clearTimeout(timer);
+        resolve({
+          send: (m) => ch.postMessage({ room: code, to: 'host', from: me, kind: 'msg', m } satisfies Envelope),
+          close: () => { ch.postMessage({ room: code, to: 'host', from: me, kind: 'bye' } satisfies Envelope); ch.close(); },
+          on: (h) => { handlers = h; },
+        });
+      } else if (e.kind === 'msg') handlers.message?.(e.m);
+      else if (e.kind === 'bye') handlers.close?.();
+    };
+    ch.postMessage({ room: code, to: 'host', from: me, kind: 'hello' } satisfies Envelope);
+  });
+}
+
+// ---------------------------------------------------------------- entry points
+export async function hostEndpoint(kind: TransportKind): Promise<HostEndpoint> {
+  return kind === 'local' ? localHost(makeCode()) : peerHost();
+}
+export async function connectToHost(kind: TransportKind, code: string): Promise<Conn> {
+  return kind === 'local' ? localJoin(code) : peerJoin(code);
+}

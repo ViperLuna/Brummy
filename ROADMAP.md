@@ -32,6 +32,8 @@ Rules engine, 3-level bots, animated table, settings, rules page, autosave/expor
 - **Private views from day one.** Each guest only receives game info + their own hand. Hidden cards (other hands, draw pile) are replaced with opaque aliases; the host never sends the real ids. Sorting stays local.
 - **Disconnects.** A popup tells everyone "<name> disconnected" and the host chooses: replace with a bot or wait for rejoin (rejoin reclaims the seat). If the host drops, the game ends/pauses for everyone (host migration is not feasible with a host-authoritative design; the host's saved game can be resumed from its autosave).
 - **Testing.** Transport is an interface: PeerJS for real play, BroadcastChannel for same-browser tabs (testable here). The public PeerJS handshake can only be verified by Viper on real devices.
+- **Chat (requested):** a chat button opens a small text box; sent messages show as a speech bubble in that player's play area, the bubble sits over that player's hand (not the play area) and tapping it dismisses it; a chat icon in the corner toggles a scrolling log of what people said. Host relays messages (`chat` message type) so every client sees them.
+- **Turn timer (requested, details TBD):** an optional per-player timer so nobody stalls the table. Open questions: per-turn countdown vs a total "chess clock" bank; what happens at zero (auto-play draw+discard, or a bot takes that turn).
 - **Build order:** (1) pure per-seat view redaction + tests, (2) renderer keyed by stable card keys so cards keep animating when they flip between hidden/known, (3) transport + host/guest controller, (4) lobby UI, (5) disconnect popups, (6) polish/testing.
 
 ## Wanted next
