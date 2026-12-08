@@ -146,6 +146,25 @@ describe('swapping wilds', () => {
     s.hands[0].push(c(4, S, 1));
     expect(applyAction(s, { type: 'swap', player: 0, meldId: 1, slot: 2, cardId: c(4, S, 1) }).ok).toBe(false);
   });
+  it('several wilds can be swapped in one turn, all before drawing', () => {
+    const s = blank();
+    s.melds = [
+      { id: 1, kind: 'run', home: 1, rank: 0, suit: S, start: 1,
+        cards: [{ id: c(2, S), owner: 1, wild: false }, { id: c(3, S), owner: 1, wild: false }, { id: c(7, D), owner: 1, wild: true }] },
+      { id: 2, kind: 'run', home: 2, rank: 0, suit: H, start: 8,
+        cards: [{ id: c(9, H), owner: 2, wild: false }, { id: c(10, H), owner: 2, wild: false }, { id: c(7, C), owner: 2, wild: true }] },
+    ];
+    s.hands[0] = [c(4, S), c(11, H), c(13, D)];
+    expect(applyAction(s, { type: 'swap', player: 0, meldId: 1, slot: 2, cardId: c(4, S) }).ok).toBe(true);
+    expect(s.turnPhase).toBe('start');
+    expect(applyAction(s, { type: 'swap', player: 0, meldId: 2, slot: 2, cardId: c(11, H) }).ok).toBe(true);
+    expect(s.hands[0]).toEqual(expect.arrayContaining([c(7, D), c(7, C), c(13, D)]));
+    expect(s.hands[0]).toHaveLength(3);
+    // the original owners are still credited for the cards that replaced their wilds
+    expect(s.melds[0].cards[2].owner).toBe(1);
+    expect(s.melds[1].cards[2].owner).toBe(2);
+    expect(applyAction(s, { type: 'draw', player: 0 }).ok).toBe(true);
+  });
   it('a wild in a set can be swapped by either missing suit', () => {
     const m: Meld = { id: 1, kind: 'set', home: 1, rank: 4, suit: -1, start: 0, cards: [{ id: c(4, S), owner: 1, wild: false }, { id: c(4, D), owner: 1, wild: false }, { id: c(7, C), owner: 1, wild: true }] };
     expect(canSwap(m, 2, c(4, H), WILD)).toBe(true);

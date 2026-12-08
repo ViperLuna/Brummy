@@ -7,7 +7,7 @@ Vite 6 + TypeScript (strict) + vitest, vanilla DOM. Deployed to GitHub Pages fro
 Engine is pure and JSON-serializable (`src/engine`), UI is in `src/ui`. Tests: `npx vitest run`, `npx tsc --noEmit`.
 
 ## Settled rules (do not change without asking Viper)
-- Swaps (wild for the real card) are allowed only **before drawing**, Uno-style. A swap credits the wild's owner.
+- Swaps (wild for the real card) are allowed only **before drawing**, Uno-style. A swap credits the wild's owner. There is **no limit** on swaps per turn (confirmed by Viper; covered by a test).
 - A **meld** is a run or a set. Runs need at least 2 real cards and can wrap (K-A-2). A set needs at least 1 real card.
 - Sets of 3–4 wilds are legal and locked. Wilds are worth 100 each.
 - Four-card cap on sets. Wilds that are locked cannot be swapped.
