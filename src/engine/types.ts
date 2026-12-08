@@ -62,7 +62,7 @@ export interface RoundRow {
 }
 
 export interface LastAction {
-  type: 'draw' | 'take' | 'meld' | 'layoff' | 'swap' | 'discard' | 'float';
+  type: 'draw' | 'take' | 'meld' | 'layoff' | 'swap' | 'discard' | 'float' | 'rummy';
   player: number;
   cardIds: number[];
   meldId?: number;
@@ -99,6 +99,11 @@ export interface GameState {
   gameWinner: number | null;
   last: LastAction | null;
   log: string[];
+  /** who discarded each card in the fan, and the discard counter at that moment (for Rummy calls) */
+  discardInfo: Record<number, { by: number; seq: number }>;
+  discardCount: number;
+  /** fan cards whose Rummy has opened (set when a turn ends; stays open until the card is gone) */
+  rummyOpen: number[];
 }
 
 export type Action =
@@ -107,7 +112,9 @@ export type Action =
   | { type: 'take'; player: number; index: number }
   | { type: 'meld'; player: number; cardIds: number[]; optionKey?: string }
   | { type: 'layoff'; player: number; meldId: number; cardIds: number[]; optionKey?: string }
-  | { type: 'discard'; player: number; cardId: number };
+  | { type: 'discard'; player: number; cardId: number }
+  /** Call "Rummy!": take a playable card out of the discard fan onto an existing meld (any time) */
+  | { type: 'rummy'; player: number; cardId: number; meldId: number; optionKey?: string };
 
 export type Result = { ok: true } | { ok: false; error: string };
 

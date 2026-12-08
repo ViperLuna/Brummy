@@ -36,6 +36,14 @@ export const RULES_HTML = `
 <h3>Playing on other people's melds</h3>
 <p>You can add to an opponent's run or set. The new cards still score for <b>you</b>. They sit in that meld with a coloured edge, and a faded copy of the meld appears in your own area so you can see everything you've got in play.</p>
 
+<h3>Calling Rummy!</h3>
+<ul>
+  <li>Any card in the discard fan that <b>could be played onto a run or set already on the table</b> can be called with <b>Rummy!</b> by anyone except the player who discarded it. The button lights up when you can call.</li>
+  <li>A Rummy only <b>opens once the player who made it possible has finished their turn</b> (by discarding, or floating). After that you can call it <b>at any time</b>, even out of turn. Play pauses for a moment, the card jumps onto the meld you choose, it <b>scores for you</b>, and play carries on. It can only extend an existing run or set, never start a new one.</li>
+  <li>First to tap wins. The player who discarded the card has to wait: once somebody else has discarded after them, they can call it too.</li>
+  <li>There's no penalty for leaving one, other than the points you gave up. Sometimes it's smart to leave a Rummy so nobody has to scoop up the whole fan to reach a card.</li>
+</ul>
+
 <h3>Going out</h3>
 <ul>
   <li>You win the round by <b>discarding your last card</b>.</li>

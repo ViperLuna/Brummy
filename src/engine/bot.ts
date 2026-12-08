@@ -1,5 +1,5 @@
 import { cardPoints, cardRank, cardSuit, cyc, isWildCard, nextRandom } from './cards';
-import { applyAction, canTakeDiscard, swapOptions } from './game';
+import { applyAction, canTakeDiscard, rummyOptions, swapOptions } from './game';
 import { enumeratePlays } from './plays';
 import type { Action, GameState, Level } from './types';
 
@@ -157,4 +157,17 @@ export function botNextAction(s: GameState): Action | null {
 
   const plan = bestPlan(s, p, level, rng);
   return plan.actions[0] ?? { type: 'discard', player: p, cardId: s.hands[p][0] };
+}
+
+/** The Rummy call this bot would make right now, if any (timing is handled by the UI). */
+export function botRummyAction(s: GameState, p: number): Action | null {
+  const opts = rummyOptions(s, p);
+  if (!opts.length) return null;
+  let best = opts[0];
+  let bestPts = -1;
+  for (const o of opts) {
+    const pts = cardPoints(o.cardId, s.wildRank, s.config.points);
+    if (pts > bestPts) { bestPts = pts; best = o; }
+  }
+  return { type: 'rummy', player: p, cardId: best.cardId, meldId: best.meldId, optionKey: best.optionKey };
 }

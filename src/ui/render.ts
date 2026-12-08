@@ -18,6 +18,8 @@ export interface UIState {
   swappable: Set<string>;
   mustPlay: number | null;
   canDraw: boolean;
+  /** discard-fan cards the human could call Rummy on right now */
+  rummy: Set<number>;
   /** zoom is relative to the fitted view (1 = whole table visible) */
   cam: { zoom: number; px: number; py: number };
 }
@@ -325,6 +327,7 @@ export class Scene {
       el.classList.toggle('hl', hovered && !ui.hoverBad);
       el.classList.toggle('nope', hovered && ui.hoverBad);
       el.classList.toggle('must', ui.mustPlay === id);
+      el.classList.toggle('rummy', info.zone === 'discard' && ui.rummy.has(id));
       el.classList.toggle('pile-live', info.zone === 'draw' && ui.canDraw && id === s.draw[s.draw.length - 1]);
       el.classList.toggle('dimmed', info.zone === 'draw' && id !== s.draw[s.draw.length - 1]);
     }

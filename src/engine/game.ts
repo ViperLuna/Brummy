@@ -1,4 +1,4 @@
-import { cardName, cardPoints, cardRank, makeDeck, nextRandom, rankLabel, shuffle, isWildCard } from './cards';
+import { SUITS, cardName, cardPoints, cardRank, makeDeck, nextRandom, rankLabel, shuffle, isWildCard } from './cards';
 import { canSwap, findSwaps, layoffOptions, newMeldOptions } from './melds';
 import { existsPlayWith } from './plays';
 import type { Action, Config, GameState, Meld, Result, RoundRow } from './types';
@@ -35,6 +35,9 @@ export function newGame(config: Config, seed: number = Date.now()): GameState {
     gameWinner: null,
     last: null,
     log: [],
+    discardInfo: {},
+    discardCount: 0,
+    rummyOpen: [],
   };
   s.dealer = Math.floor(nextRandom(s) * config.players.length);
   startRound(s, true);
@@ -102,6 +105,8 @@ function reshuffleIfNeeded(s: GameState): void {
 }
 
 function nextTurn(s: GameState): void {
+  // A Rummy only opens once the player who made it possible has finished their turn.
+  s.rummyOpen = claimableCards(s);
   s.turn = (s.turn + 1) % s.config.players.length;
   s.turnPhase = 'start';
   s.takenCount = 0;
@@ -160,6 +165,7 @@ export function swapOptions(s: GameState, player: number) {
 
 export function applyAction(s: GameState, a: Action): Result {
   if (s.phase !== 'turn') return err('The round is over.');
+  if (a.type === 'rummy') return callRummy(s, a);
   if (a.player !== s.turn) return err("It's not your turn.");
   const p = a.player;
   const cfg = s.config;
@@ -270,6 +276,7 @@ export function applyAction(s: GameState, a: Action): Result {
       }
       hand.splice(hand.indexOf(a.cardId), 1);
       s.discard.push(a.cardId);
+      s.discardInfo[a.cardId] = { by: p, seq: ++s.discardCount };
       s.last = { type: 'discard', player: p, cardIds: [a.cardId] };
       s.log.push(`${nm(s, p)} discarded ${cardName(a.cardId)}.`);
       if (hand.length === 0) endRound(s, p);
@@ -277,6 +284,65 @@ export function applyAction(s: GameState, a: Action): Result {
       return OK;
     }
   }
+}
+
+export interface RummyOption { cardId: number; meldId: number; optionKey: string; label: string }
+
+function meldTitle(m: Meld): string {
+  if (m.kind === 'set') return `the set of ${rankLabel(m.rank)}s`;
+  const end = (((m.start + m.cards.length - 1) % 13) + 13) % 13;
+  return `the ${SUITS[m.suit]} run ${rankLabel(m.start + 1)}–${rankLabel(end + 1)}`;
+}
+
+/**
+ * Rummy calls: any card in the discard fan that can be played onto an existing meld may be claimed by
+ * anyone except the player who discarded it, until somebody else has discarded after them.
+ */
+/** Fan cards that could be played onto at least one meld on the table right now. */
+export function claimableCards(s: GameState): number[] {
+  return s.discard.filter((cardId) => s.melds.some((m) => layoffOptions(m, [cardId], s.wildRank, s.config).length > 0));
+}
+
+export function rummyOptions(s: GameState, player: number): RummyOption[] {
+  if (s.phase !== 'turn') return [];
+  if (s.discard.length <= 1 && s.draw.length === 0) return []; // never strand the table without cards
+  const out: RummyOption[] = [];
+  const open = s.rummyOpen ?? [];
+  for (const cardId of s.discard) {
+    if (!open.includes(cardId)) continue; // not open yet: its maker is still mid-turn
+    const info = s.discardInfo?.[cardId];
+    if (info && info.by === player && s.discardCount === info.seq) continue;
+    for (const m of s.melds) {
+      for (const o of layoffOptions(m, [cardId], s.wildRank, s.config)) {
+        const side = m.kind === 'set' ? '' : o.front.length ? ' (front)' : ' (end)';
+        out.push({ cardId, meldId: m.id, optionKey: o.key, label: `${cardName(cardId)} on ${meldTitle(m)}${side}` });
+      }
+    }
+  }
+  return out;
+}
+
+function callRummy(s: GameState, a: Extract<Action, { type: 'rummy' }>): Result {
+  const opts = rummyOptions(s, a.player).filter((o) => o.cardId === a.cardId && o.meldId === a.meldId);
+  if (!opts.length) {
+    if (!s.discard.includes(a.cardId)) return err('Too late — that card is gone.');
+    return err("That card can't be called right now.");
+  }
+  const o = a.optionKey ? opts.find((x) => x.optionKey === a.optionKey) : opts.length === 1 ? opts[0] : undefined;
+  if (!o) return err('Front or back of the run? Pick an option.');
+  const m = s.melds.find((x) => x.id === a.meldId)!;
+  const lay = layoffOptions(m, [a.cardId], s.wildRank, s.config).find((x) => x.key === o.optionKey)!;
+  const mk = (id: number) => ({ id, owner: a.player, wild: isWildCard(id, s.wildRank) });
+  if (m.kind === 'run') {
+    m.cards = [...lay.front.map(mk), ...m.cards, ...lay.back.map(mk)];
+    m.start = (((m.start - lay.front.length) % 13) + 13) % 13;
+  } else {
+    m.cards.push(...lay.back.map(mk));
+  }
+  s.discard.splice(s.discard.indexOf(a.cardId), 1);
+  s.last = { type: 'rummy', player: a.player, cardIds: [a.cardId], meldId: m.id };
+  s.log.push(`${nm(s, a.player)} called Rummy! (${cardName(a.cardId)})`);
+  return OK;
 }
 
 function explainBadMeld(ids: number[], s: GameState): string {

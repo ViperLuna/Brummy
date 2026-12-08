@@ -17,6 +17,9 @@ or phone. Online multiplayer is planned.
 - **Wilds** can be anything. Sets max out at 4 cards. Hold the real card a wild stands in for and you can
   swap it out at the start of your turn (before drawing).
 - **Runs wrap** (Q-K-A-2-3) and need at least 2 real cards. Sets can be all wilds.
+- **Rummy calls.** A discard (or any fan card) that could be played onto a meld on the table can be
+  called with **Rummy!** by anyone but the discarder. It opens once the player who made it possible has
+  finished their turn, then can be called any time, and scores for the caller.
 - **Go out by discarding your last card.** Play your last card on the table instead and you're
   *floating*: the game continues.
 - **Scoring:** 2–9 = 5, 10/J/Q/K = 10, Ace = 15, wild = 100. Cards in hand are subtracted.

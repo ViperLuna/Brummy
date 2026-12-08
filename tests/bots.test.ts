@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { botNextAction } from '../src/engine/bot';
+import { botNextAction, botRummyAction } from '../src/engine/bot';
 import { applyAction, newGame, startRound } from '../src/engine/game';
 import { defaultConfig } from '../src/engine/types';
 import type { Level } from '../src/engine/types';
@@ -11,6 +11,7 @@ function playRounds(seed: number, bots: number, level: Level, rounds: number) {
   const s = newGame(cfg, seed);
   let finished = 0;
   let actions = 0;
+  let rummies = 0;
   while (finished < rounds) {
     let steps = 0;
     while (s.phase === 'turn') {
@@ -18,6 +19,14 @@ function playRounds(seed: number, bots: number, level: Level, rounds: number) {
       expect(a).not.toBeNull();
       const r = applyAction(s, a!);
       if (!r.ok) throw new Error(`illegal bot action ${JSON.stringify(a)}: ${r.error}`);
+      // everyone also shouts "Rummy!" whenever they legally can (stress-tests out-of-turn claims)
+      for (let p = 0; p < s.config.players.length; p++) {
+        const ra = botRummyAction(s, p);
+        if (!ra) continue;
+        const rr = applyAction(s, ra);
+        if (!rr.ok) throw new Error(`illegal rummy ${JSON.stringify(ra)}: ${rr.error}`);
+        rummies++;
+      }
       if (++steps > 2500) throw new Error('round did not finish');
     }
     actions += steps;
@@ -28,6 +37,7 @@ function playRounds(seed: number, bots: number, level: Level, rounds: number) {
     finished++;
     startRound(s);
   }
+  expect(rummies).toBeGreaterThanOrEqual(0);
   return actions;
 }
 

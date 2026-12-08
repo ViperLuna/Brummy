@@ -140,3 +140,14 @@ summary { cursor: pointer; color: #cfe9dc; }
   .btns button { padding: 7px 9px; font-size: 13px; }
 }
 .noanim .card, .noanim .flip { transition: none !important; }
+
+/* ---- Rummy calls ---- */
+.rummybtn { background: #3a1228; color: #ff9fd0; border-color: #6b2a4d; font-weight: 800; letter-spacing: .04em; }
+.rummybtn:disabled { opacity: .45; }
+.rummybtn.live { background: linear-gradient(#ff5fa8, #d6247f); color: #fff; border-color: #ff9fd0; animation: rpulse .9s infinite; }
+.rummybtn.live:hover:not(:disabled) { filter: brightness(1.1); }
+@keyframes rpulse { 50% { box-shadow: 0 0 0 5px rgba(255,95,168,.35), 0 0 18px rgba(255,95,168,.7); } }
+.card.rummy .face { animation: rglow 1s infinite; }
+@keyframes rglow { 50% { box-shadow: 0 0 0 4px #ff5fa8, 0 0 18px #ff5fa8; } }
+#status .rm { color: #ff8cc6; }
+@media (max-width: 640px) { .btns button { padding: 7px 7px; font-size: 12.5px; } }

@@ -1,7 +1,8 @@
 import '../styles.css';
-import { botNextAction } from '../engine/bot';
+import { botNextAction, botRummyAction } from '../engine/bot';
 import { cardName, isWildCard, rankLabel } from '../engine/cards';
-import { applyAction, canTakeDiscard, newGame, startRound, swapOptions } from '../engine/game';
+import { applyAction, canTakeDiscard, newGame, rummyOptions, startRound, swapOptions } from '../engine/game';
+import type { RummyOption } from '../engine/game';
 import { layoffOptions, newMeldOptions } from '../engine/melds';
 import { enumeratePlays } from '../engine/plays';
 import { PLAYER_COLORS, defaultConfig } from '../engine/types';
@@ -24,6 +25,7 @@ const btnMeld = $<HTMLButtonElement>('btnMeld');
 const btnDiscard = $<HTMLButtonElement>('btnDiscard');
 const btnClear = $<HTMLButtonElement>('btnClear');
 const btnSort = $<HTMLButtonElement>('btnSort');
+const btnRummy = $<HTMLButtonElement>('btnRummy');
 
 const prefs: Prefs = (() => {
   try { return { speed: 'normal', sort: 'suit', config: null, ...JSON.parse(localStorage.getItem(PREF_KEY) || '{}') }; }
@@ -36,7 +38,7 @@ const btnFit = $<HTMLButtonElement>('btnFit');
 let state: GameState | null = null;
 const ui: UIState = {
   selected: new Set(), sort: prefs.sort, human: 0, reveal: new Set(), dealing: false,
-  hoverFrom: null, hoverBad: false, droppable: new Set(), swappable: new Set(), mustPlay: null, canDraw: false,
+  hoverFrom: null, hoverBad: false, droppable: new Set(), swappable: new Set(), mustPlay: null, canDraw: false, rummy: new Set(),
   cam: { zoom: 1, px: 0, py: 0 },
 };
 let botToken = 0;
@@ -61,7 +63,10 @@ function loadSave(): GameState | null {
     if (!raw) return null;
     const s = JSON.parse(raw) as GameState;
     if (!(s && s.version === 1 && s.config && Array.isArray(s.hands))) return null;
-    s.pickedTop ??= null; // saves from before this field existed
+    s.pickedTop ??= null; // saves from before these fields existed
+    s.discardInfo ??= {};
+    s.discardCount ??= 0;
+    s.rummyOpen ??= [];
     return s;
   } catch { return null; }
 }
@@ -92,7 +97,11 @@ function refresh(opts: Parameters<Scene['render']>[2] = {}): void {
   if (mine && s.turnPhase === 'play' && ui.selected.size) {
     for (const m of s.melds) if (layoffOptions(m, [...ui.selected], s.wildRank, s.config).length) ui.droppable.add(m.id);
   }
+  const ro = ui.dealing ? [] : rummyOptions(s, ui.human);
+  ui.rummy = new Set(ro.map((o) => o.cardId));
   scene.render(s, ui, opts);
+  announceRummy(ro);
+  scanBotRummy();
   btnFit.hidden = ui.cam.zoom < 1.02;
   updateHud();
   updateStatus();
@@ -110,6 +119,11 @@ function updateHud(): void {
 }
 
 function updateStatus(msg?: string): void {
+  updateStatusBase(msg);
+  if (ui.rummy.size && state!.phase === 'turn') statusEl.innerHTML += ' <span class="rm"><b>Rummy available!</b></span>';
+}
+
+function updateStatusBase(msg?: string): void {
   const s = state!;
   if (msg) { statusEl.innerHTML = msg; return; }
   if (s.phase === 'roundOver') {
@@ -141,6 +155,7 @@ function updateButtons(): void {
     btnMeld.disabled = ui.dealing;
     btnDiscard.hidden = true;
     btnClear.hidden = true;
+    btnRummy.hidden = true;
     return;
   }
   btnDiscard.hidden = false;
@@ -149,11 +164,15 @@ function updateButtons(): void {
   btnMeld.disabled = !(mine && s.turnPhase === 'play' && ui.selected.size > 0);
   btnDiscard.disabled = !(mine && s.turnPhase === 'play' && ui.selected.size === 1 && s.mustPlay === null);
   btnClear.disabled = ui.selected.size === 0;
+  btnRummy.hidden = false;
+  btnRummy.disabled = ui.rummy.size === 0;
+  btnRummy.classList.toggle('live', ui.rummy.size > 0);
 }
 
 // ---------------------------------------------------------------- dealing animation
 async function playDeal(): Promise<void> {
   const s = state!;
+  clearRummyTimers();
   const tok = ++botToken;
   ui.dealing = true;
   ui.selected.clear();
@@ -191,6 +210,7 @@ async function botLoop(tok: number): Promise<void> {
   while (tok === botToken && state && state.phase === 'turn' && state.turn !== ui.human && !ui.dealing) {
     refresh();
     await sleep(420 * speedMul());
+    while (Date.now() < pauseUntil && tok === botToken) await sleep(60);
     if (tok !== botToken || !state) return;
     const a = botNextAction(state);
     if (!a) break;
@@ -218,6 +238,79 @@ function act(a: Action): boolean {
   next();
   return true;
 }
+
+// ---------------------------------------------------------------- Rummy calls
+let pauseUntil = 0;
+let lastRummySig = '';
+const rummyTimers = new Map<number, number>();
+const rummySeen = new Map<number, string>();
+
+function clearRummyTimers(): void {
+  for (const id of rummyTimers.values()) window.clearTimeout(id);
+  rummyTimers.clear();
+  rummySeen.clear();
+  lastRummySig = '';
+}
+
+function doRummy(player: number, o: RummyOption): boolean {
+  if (!state) return false;
+  const res = applyAction(state, { type: 'rummy', player, cardId: o.cardId, meldId: o.meldId, optionKey: o.optionKey });
+  if (!res.ok) { toast(res.error, true); refresh(); return false; }
+  pauseUntil = Date.now() + 900 * speedMul();
+  toast(player === ui.human ? `Rummy! You took the ${cardName(o.cardId)}.` : `${pname(player)} called Rummy! (${cardName(o.cardId)})`);
+  save();
+  refresh();
+  return true;
+}
+
+function callRummyHuman(): void {
+  if (!state) return;
+  closeChooser();
+  const opts = rummyOptions(state, ui.human);
+  if (!opts.length) { toast('Nothing to call right now.'); return; }
+  if (opts.length === 1) { doRummy(ui.human, opts[0]); return; }
+  const shown = opts.slice(0, 8);
+  chooser('Rummy! Which one?', shown.map((o) => ({ label: o.label, run: () => void doRummy(ui.human, o) })));
+}
+
+/** Tell the player (once per new situation) that a Rummy is up for grabs. */
+function announceRummy(ro: RummyOption[]): void {
+  const sig = ro.length ? ro.map((o) => o.cardId + ':' + o.meldId).join('|') + '#' + state!.discardCount : '';
+  if (sig && sig !== lastRummySig) toast(`Rummy! The ${cardName(ro[0].cardId)} can be played — tap Rummy!`);
+  lastRummySig = sig;
+}
+
+/** Give each bot a randomised reaction time (and, on Easy, a chance to miss it entirely). */
+function scanBotRummy(): void {
+  const s = state;
+  if (!s || s.phase !== 'turn' || ui.dealing) { clearRummyTimers(); return; }
+  s.config.players.forEach((pc, i) => {
+    if (pc.kind !== 'bot') return;
+    const opts = rummyOptions(s, i);
+    if (!opts.length) {
+      const t = rummyTimers.get(i);
+      if (t !== undefined) { window.clearTimeout(t); rummyTimers.delete(i); }
+      rummySeen.delete(i);
+      return;
+    }
+    const sig = opts.map((o) => `${o.cardId}:${o.meldId}:${o.optionKey}`).join('|') + '#' + s.discardCount;
+    if (rummyTimers.has(i) || rummySeen.get(i) === sig) return;
+    rummySeen.set(i, sig);
+    if (pc.level === 'easy' && Math.random() < 0.35) return; // didn't notice this one
+    const [lo, hi] = pc.level === 'easy' ? [3500, 8000] : pc.level === 'normal' ? [1500, 4000] : [700, 2200];
+    const delay = (lo + Math.random() * (hi - lo)) * speedMul();
+    rummyTimers.set(i, window.setTimeout(() => {
+      rummyTimers.delete(i);
+      if (!state || state.phase !== 'turn' || ui.dealing) return;
+      const a = botRummyAction(state, i);
+      if (!a || a.type !== 'rummy') return;
+      const o = rummyOptions(state, i).find((x) => x.cardId === a.cardId && x.meldId === a.meldId && x.optionKey === a.optionKey);
+      if (o) doRummy(i, o);
+    }, delay));
+  });
+}
+
+btnRummy.onclick = callRummyHuman;
 
 // ---------------------------------------------------------------- human input
 function chooser(question: string, options: { label: string; run: () => void }[]): void {
@@ -438,6 +531,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { ui.selected.clear(); closeChooser(); refresh(); }
   else if (e.key === 'Enter' && !btnMeld.disabled) btnMeld.click();
   else if ((e.key === 'd' || e.key === 'D') && !btnDiscard.disabled) discardSelected();
+  else if ((e.key === 'r' || e.key === 'R') && !btnRummy.disabled) callRummyHuman();
 });
 
 new ResizeObserver(() => {
@@ -469,6 +563,7 @@ function startNewGame(cfg: Config): void {
 
 function resume(s: GameState): void {
   hideModal();
+  clearRummyTimers();
   botToken++;
   state = s;
   ui.human = Math.max(0, s.config.players.findIndex((p) => p.kind === 'human'));
@@ -553,6 +648,9 @@ function showMenu(): void {
       const s = JSON.parse(await f.text()) as GameState;
       if (s.version !== 1 || !s.config || !Array.isArray(s.hands)) throw new Error('bad file');
       s.pickedTop ??= null;
+      s.discardInfo ??= {};
+      s.discardCount ??= 0;
+      s.rummyOpen ??= [];
       state = s;
       save();
       resume(s);

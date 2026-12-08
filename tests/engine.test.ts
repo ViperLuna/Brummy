@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { cardPoints } from '../src/engine/cards';
-import { applyAction, canTakeDiscard, newGame, scoreRound, startRound } from '../src/engine/game';
+import { applyAction, canTakeDiscard, newGame, rummyOptions, scoreRound, startRound } from '../src/engine/game';
 import { canSwap, isLockedWild, layoffOptions, newMeldOptions } from '../src/engine/melds';
 import { defaultConfig } from '../src/engine/types';
 import type { GameState, Meld } from '../src/engine/types';
@@ -274,5 +274,111 @@ describe('scoring', () => {
     applyAction(t, { type: 'discard', player: 0, cardId: t.hands[0][0] });
     expect(t.phase).toBe('roundOver');
     expect(t.gameWinner).toBe(0);
+  });
+});
+
+describe('Rummy calls', () => {
+  const run345 = (): Meld => ({ id: 1, kind: 'run', home: 1, rank: 0, suit: S, start: 2, cards: [c(3, S), c(4, S), c(5, S)].map((id) => ({ id, owner: 1, wild: false })) });
+
+  it('a discard that fits a meld can be called by others, but not by the discarder (yet)', () => {
+    const s = blank();
+    s.melds = [run345()];
+    s.hands[0] = [c(6, S), c(2, D)];
+    s.hands[1] = [c(9, H)]; s.hands[2] = [c(9, D)];
+    applyAction(s, { type: 'draw', player: 0 });
+    expect(applyAction(s, { type: 'discard', player: 0, cardId: c(6, S) }).ok).toBe(true);
+    expect(rummyOptions(s, 0)).toHaveLength(0); // discarder is locked out
+    expect(rummyOptions(s, 2).map((o) => o.cardId)).toContain(c(6, S)); // everybody else, any time
+    expect(rummyOptions(s, 1).length).toBeGreaterThan(0);
+    // player 1 discards: now player 0 may call it
+    applyAction(s, { type: 'draw', player: 1 });
+    applyAction(s, { type: 'discard', player: 1, cardId: c(9, H) });
+    expect(rummyOptions(s, 0).map((o) => o.cardId)).toContain(c(6, S));
+  });
+
+  it('a call moves the card to the meld, scores for the caller, and does not change whose turn it is', () => {
+    const s = blank();
+    s.melds = [run345()];
+    s.discard = [c(13, C), c(6, S), c(9, D)]; // the 6 is buried in the fan
+    s.rummyOpen = [c(6, S)];
+    s.hands[0] = [c(2, D)]; s.hands[2] = [c(2, H)];
+    const turn = s.turn;
+    const hands = s.hands.map((h) => h.length);
+    const r = applyAction(s, { type: 'rummy', player: 2, cardId: c(6, S), meldId: 1 });
+    expect(r.ok).toBe(true);
+    expect(s.turn).toBe(turn);
+    expect(s.hands.map((h) => h.length)).toEqual(hands);
+    expect(s.discard).toEqual([c(13, C), c(9, D)]);
+    expect(s.melds[0].cards.map((x) => x.id)).toEqual([c(3, S), c(4, S), c(5, S), c(6, S)]);
+    expect(s.melds[0].cards[3].owner).toBe(2);
+    expect(scoreRound(s)[2].table).toBe(5);
+    // first caller wins: the same card can't be called twice
+    expect(applyAction(s, { type: 'rummy', player: 0, cardId: c(6, S), meldId: 1 }).ok).toBe(false);
+  });
+
+  it('only extends existing melds — a card that fits nothing cannot be called', () => {
+    const s = blank();
+    s.melds = [run345()];
+    s.discard = [c(13, C)];
+    s.draw = [c(2, C)];
+    expect(rummyOptions(s, 1)).toHaveLength(0);
+    expect(applyAction(s, { type: 'rummy', player: 1, cardId: c(13, C), meldId: 1 }).ok).toBe(false);
+  });
+
+  it('a wild in the fan can be called, and the caller picks which meld / end', () => {
+    const s = blank();
+    s.melds = [run345(), { id: 2, kind: 'set', home: 1, rank: 9, suit: -1, start: 0, cards: [c(9, S), c(9, H), c(9, D)].map((id) => ({ id, owner: 1, wild: false })) }];
+    s.discard = [c(7, C)];
+    s.rummyOpen = [c(7, C)];
+    s.draw = [c(2, C)];
+    const opts = rummyOptions(s, 2);
+    expect(opts.length).toBe(3); // run front, run end, set
+    const front = opts.find((o) => o.label.includes('front'))!;
+    expect(applyAction(s, { type: 'rummy', player: 2, cardId: c(7, C), meldId: front.meldId, optionKey: front.optionKey }).ok).toBe(true);
+    expect(s.melds[0].cards).toHaveLength(4);
+    expect(s.melds[0].start).toBe(1);
+    expect(s.melds[0].cards[0]).toMatchObject({ id: c(7, C), owner: 2, wild: true });
+  });
+
+  it('a Rummy made by laying down a meld only opens once that player has discarded', () => {
+    const s = blank();
+    s.discard = [c(6, S)];
+    s.draw = [c(2, C), c(8, C)];
+    s.hands[0] = [c(3, S), c(4, S), c(5, S), c(9, H)];
+    expect(rummyOptions(s, 1)).toHaveLength(0);
+    applyAction(s, { type: 'draw', player: 0 });
+    applyAction(s, { type: 'meld', player: 0, cardIds: [c(3, S), c(4, S), c(5, S)] });
+    // the 6♠ now fits, but player 0 is still mid-turn: nobody can call yet
+    expect(rummyOptions(s, 1)).toHaveLength(0);
+    expect(rummyOptions(s, 2)).toHaveLength(0);
+    expect(applyAction(s, { type: 'rummy', player: 1, cardId: c(6, S), meldId: 1 }).ok).toBe(false);
+    applyAction(s, { type: 'discard', player: 0, cardId: c(9, H) });
+    // ...and once they've discarded it's open, to anyone, at any time
+    expect(rummyOptions(s, 1).map((o) => o.cardId)).toEqual([c(6, S)]);
+    expect(rummyOptions(s, 2).map((o) => o.cardId)).toEqual([c(6, S)]);
+    // it stays open into the next player's turn
+    applyAction(s, { type: 'draw', player: 1 });
+    expect(rummyOptions(s, 2).map((o) => o.cardId)).toEqual([c(6, S)]);
+    expect(applyAction(s, { type: 'rummy', player: 2, cardId: c(6, S), meldId: 1 }).ok).toBe(true);
+  });
+
+  it('floating (no discard) also ends the turn and opens Rummies', () => {
+    const s = blank();
+    s.discard = [c(6, S)];
+    s.draw = [c(2, C), c(8, C)];
+    s.hands[0] = [c(3, S), c(4, S), c(5, S)];
+    applyAction(s, { type: 'draw', player: 0 });
+    s.hands[0] = [c(3, S), c(4, S), c(5, S)];
+    applyAction(s, { type: 'meld', player: 0, cardIds: [c(3, S), c(4, S), c(5, S)] });
+    expect(s.floating[0]).toBe(true);
+    expect(rummyOptions(s, 1).map((o) => o.cardId)).toEqual([c(6, S)]);
+  });
+
+  it('is not allowed once the round is over', () => {
+    const s = blank();
+    s.melds = [run345()];
+    s.discard = [c(6, S)];
+    s.phase = 'roundOver';
+    expect(applyAction(s, { type: 'rummy', player: 1, cardId: c(6, S), meldId: 1 }).ok).toBe(false);
   });
 });
