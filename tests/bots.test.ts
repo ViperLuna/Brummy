@@ -1,0 +1,47 @@
+import { describe, expect, it } from 'vitest';
+import { botNextAction } from '../src/engine/bot';
+import { applyAction, newGame, startRound } from '../src/engine/game';
+import { defaultConfig } from '../src/engine/types';
+import type { Level } from '../src/engine/types';
+
+function playRounds(seed: number, bots: number, level: Level, rounds: number) {
+  const cfg = defaultConfig();
+  cfg.goal = 0;
+  cfg.players = Array.from({ length: bots }, (_, i) => ({ name: 'B' + i, kind: 'bot' as const, level, color: '#fff' }));
+  const s = newGame(cfg, seed);
+  let finished = 0;
+  let actions = 0;
+  while (finished < rounds) {
+    let steps = 0;
+    while (s.phase === 'turn') {
+      const a = botNextAction(s);
+      expect(a).not.toBeNull();
+      const r = applyAction(s, a!);
+      if (!r.ok) throw new Error(`illegal bot action ${JSON.stringify(a)}: ${r.error}`);
+      if (++steps > 2500) throw new Error('round did not finish');
+    }
+    actions += steps;
+    // card conservation
+    const total = s.hands.flat().length + s.draw.length + s.discard.length + s.melds.reduce((a, m) => a + m.cards.length, 0);
+    expect(total).toBe(52 * s.decksUsed);
+    expect(s.winner).not.toBeNull();
+    finished++;
+    startRound(s);
+  }
+  return actions;
+}
+
+describe('bots', () => {
+  for (const level of ['easy', 'normal', 'hard'] as Level[]) {
+    it(`${level} bots finish rounds legally with conserved cards`, () => {
+      const t0 = Date.now();
+      let a = 0;
+      for (let seed = 1; seed <= 4; seed++) a += playRounds(seed * 977, 2 + (seed % 3), level, 3);
+      console.log(level, 'actions', a, 'ms', Date.now() - t0);
+      expect(a).toBeGreaterThan(0);
+    }, 120000);
+  }
+  it('5 bots use two decks without breaking', () => {
+    playRounds(31337, 5, 'normal', 2);
+  }, 120000);
+});

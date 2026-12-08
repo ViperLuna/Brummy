@@ -1,0 +1,394 @@
+import { SUITS, cardRank, cardSuit, cyc, isRedSuit, isWildCard, rankLabel } from '../engine/cards';
+import { isLockedWild, runSlotRank } from '../engine/melds';
+import type { GameState, Meld } from '../engine/types';
+
+export interface UIState {
+  selected: Set<number>;
+  sort: 'suit' | 'rank';
+  human: number;
+  /** while dealing, cards in this set show face-up for everyone */
+  reveal: Set<number>;
+  dealing: boolean;
+  /** discard index being hovered (for the take-range highlight) */
+  hoverFrom: number | null;
+  hoverBad: boolean;
+  /** melds the current selection could be added to */
+  droppable: Set<number>;
+  /** "meldId:slot" of wilds the human could swap right now */
+  swappable: Set<string>;
+  mustPlay: number | null;
+  canDraw: boolean;
+  /** zoom is relative to the fitted view (1 = whole table visible) */
+  cam: { zoom: number; px: number; py: number };
+}
+
+export interface ZoneInfo {
+  zone: 'draw' | 'discard' | 'hand' | 'meld';
+  owner?: number;
+  index?: number;
+  meldId?: number;
+  slot?: number;
+}
+
+export interface RenderOpts {
+  delays?: Map<number, number>;
+  /** put every card on the draw pile (start of a deal) */
+  allOnPile?: boolean;
+}
+
+interface Rect { x: number; y: number; w: number; h: number }
+interface Pose { x: number; y: number; rot: number; scale: number; z: number; zone: string; info: ZoneInfo; opacity?: number; screen?: boolean }
+
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+
+export class Scene {
+  cardEls = new Map<number, HTMLElement>();
+  zoneOf = new Map<number, ZoneInfo>();
+  private prevZone = new Map<number, string>();
+  private prevStamp = '';
+  CW = 60;
+  CH = 84;
+  meldRects = new Map<number, Rect>();
+  discardX = 0;
+
+  constructor(
+    private table: HTMLElement,
+    private cardsLayer: HTMLElement,
+    private worldEl: HTMLElement,
+    private zonesLayer: HTMLElement,
+    private ghostLayer: HTMLElement,
+  ) {}
+
+  /** Last computed camera geometry, used by the input code for pan / zoom clamping. */
+  view = { fit: 1, worldW: 1, worldH: 1, viewH: 1, W: 1 };
+
+  private ensureCards(count: number): void {
+    for (const [id, el] of this.cardEls) if (id >= count) { el.remove(); this.cardEls.delete(id); }
+    for (let id = 0; id < count; id++) {
+      if (this.cardEls.has(id)) continue;
+      const r = cardRank(id);
+      const s = cardSuit(id);
+      const el = document.createElement('div');
+      el.className = 'card' + (isRedSuit(s) ? ' red' : '');
+      el.dataset.id = String(id);
+      el.innerHTML = `<div class="flip"><div class="face"><span class="corner tl">${rankLabel(r)}<br>${SUITS[s]}</span><span class="pip">${SUITS[s]}</span><span class="corner br">${rankLabel(r)}<br>${SUITS[s]}</span><span class="tag"></span></div><div class="back"></div></div>`;
+      this.cardsLayer.appendChild(el);
+      this.cardEls.set(id, el);
+    }
+  }
+
+  private sortedHand(s: GameState, p: number, ui: UIState): number[] {
+    const hand = s.hands[p].slice();
+    const w = (id: number) => (isWildCard(id, s.wildRank) ? 0 : 1);
+    if (ui.sort === 'suit') hand.sort((a, b) => w(a) - w(b) || cardSuit(a) - cardSuit(b) || cardRank(a) - cardRank(b) || a - b);
+    else hand.sort((a, b) => w(a) - w(b) || cardRank(a) - cardRank(b) || cardSuit(a) - cardSuit(b) || a - b);
+    return hand;
+  }
+
+  /** Lay out melds (plus ghost copies for contributors) inside a field rectangle. */
+  private packField(items: { key: string; n: number }[], rect: Rect, maxScale: number, minScale: number) {
+    const { CW, CH } = this;
+    const gap = 10;
+    let scale = maxScale;
+    let result: Map<string, Rect & { step: number }> = new Map();
+    for (; scale >= minScale - 1e-6; scale -= 0.03) {
+      result = new Map();
+      let x = rect.x;
+      let y = rect.y;
+      const rowH = CH * scale;
+      let ok = true;
+      for (const it of items) {
+        const cw = CW * scale;
+        let step = Math.max(cw * 0.34, 8);
+        let w = cw + (it.n - 1) * step;
+        if (w > rect.w) { step = it.n > 1 ? Math.max(5, (rect.w - cw) / (it.n - 1)) : step; w = cw + (it.n - 1) * step; }
+        if (x + w > rect.x + rect.w + 0.5 && x > rect.x) { x = rect.x; y += rowH + gap; }
+        result.set(it.key, { x, y, w, h: rowH, step });
+        x += w + gap + 6;
+      }
+      if (y + rowH <= rect.y + rect.h + 0.5) ok = true; else ok = false;
+      if (ok) break;
+    }
+    return { scale: Math.max(scale, minScale), map: result };
+  }
+
+  render(s: GameState, ui: UIState, opts: RenderOpts = {}): void {
+    const SW = this.table.clientWidth;
+    const SH = this.table.clientHeight;
+    if (SW < 10 || SH < 10) return;
+    const n = s.config.players.length;
+    const nOpp = n - 1;
+    // Screen-space card size (used for the hand, which never pans or zooms).
+    const mobile = SW < 900;
+    const CWs = clamp(Math.round(Math.min(SW / (mobile ? 7.2 : 11), (SH * 0.19) / 1.4)), 38, 88);
+    const CHs = Math.round(CWs * 1.4);
+    const handBand = Math.round(CHs * 1.12 + 10);
+    // World-space layout: on narrow screens the table is a wider virtual surface you can pan and zoom.
+    const W = mobile ? 900 : SW;
+    const s0 = SW / W;
+    const worldH = (SH - handBand) / s0;
+    const CW = clamp(Math.round(Math.min(W / 11, (worldH * 0.23) / 1.4)), 38, 88);
+    const CH = Math.round(CW * 1.4);
+    const H = Math.round(worldH + CH * 1.12 + 10);
+    this.CW = CW;
+    this.CH = CH;
+    this.table.style.setProperty('--cw', CWs + 'px');
+    this.table.style.setProperty('--ch', CHs + 'px');
+    this.ensureCards(52 * s.decksUsed);
+
+    // camera
+    const cam = ui.cam;
+    cam.zoom = clamp(cam.zoom, 1, 3.5);
+    const S = s0 * cam.zoom;
+    const viewH = SH - handBand;
+    cam.px = clamp(cam.px, Math.min(0, SW - W * S), 0);
+    cam.py = clamp(cam.py, Math.min(0, viewH - worldH * S), 0);
+    this.view = { fit: s0, worldW: W, worldH, viewH, W: SW };
+    const k = (CW / CWs) * S;
+    this.worldEl.style.transform = `translate(${cam.px.toFixed(1)}px, ${cam.py.toFixed(1)}px) scale(${S.toFixed(4)})`;
+    this.worldEl.style.setProperty('--inv', (1 / S).toFixed(3));
+
+    const HDR = Math.round(Math.max(26, 26 / s0));
+    const topH = nOpp > 0 ? Math.round(H * (W < 700 ? 0.36 : 0.35)) : 0;
+    const midH = Math.round(Math.max(CH * 0.9, H * 0.16));
+    const botTop = topH + midH;
+    const handH = Math.round(CH * 1.12 + 10);
+    const humanField: Rect = { x: 10, y: botTop + HDR - 2, w: W - 20, h: H - botTop - handH - HDR - 4 };
+    const humanHand: Rect = { x: 10, y: SH - handBand, w: SW - 20, h: handBand };
+
+    const poses = new Map<number, Pose>();
+    const ghostSpecs: { rect: Rect; meld: Meld; step: number; scale: number; viewer: number }[] = [];
+    this.meldRects.clear();
+
+    // ---- draw pile & discard fan ----
+    const pileScale = 0.78;
+    const midY = topH + midH / 2;
+    const drawX = W / 2 - CW * 1.35;
+    s.draw.forEach((id, i) => {
+      const depth = Math.min(i, 40) * 0.18;
+      poses.set(id, { x: drawX - depth * 0.4, y: midY - depth, rot: 0, scale: pileScale, z: 1 + i, zone: 'draw', info: { zone: 'draw' } });
+    });
+    const discStart = W / 2 - CW * 0.4;
+    const discAvail = Math.max(60, W / 2 + W * 0.42 - discStart - CW * pileScale);
+    const dStep = clamp(discAvail / Math.max(1, s.discard.length - 1), 8, CW * 0.5);
+    this.discardX = discStart;
+    s.discard.forEach((id, i) => {
+      poses.set(id, { x: discStart + CW * pileScale * 0.5 + i * dStep, y: midY, rot: 0, scale: pileScale, z: 150 + i, zone: 'discard', info: { zone: 'discard', index: i } });
+    });
+
+    // ---- seats ----
+    const h = ui.human;
+    const seatOf = (k: number) => (h + k) % n;
+    const oppW = nOpp > 0 ? W / nOpp : W;
+    const panels: { p: number; rect: Rect }[] = [];
+
+    // opponents (top row, left to right = clockwise)
+    for (let k = 1; k < n; k++) {
+      const p = seatOf(k);
+      const rect: Rect = { x: (k - 1) * oppW + 4, y: 4, w: oppW - 8, h: topH - 8 };
+      panels.push({ p, rect });
+      const sc = 0.4;
+      const handN = s.hands[p].length;
+      const hy = rect.y + HDR + (CH * sc) / 2;
+      const avail = rect.w - CW * sc - 12;
+      const step = handN > 1 ? Math.min(CW * sc * 0.5, avail / (handN - 1)) : 0;
+      const x0 = rect.x + rect.w / 2 - (step * (handN - 1)) / 2;
+      s.hands[p].forEach((id, i) => {
+        poses.set(id, { x: x0 + i * step, y: hy, rot: (i - (handN - 1) / 2) * 0.8, scale: sc, z: 300 + i, zone: 'hand:' + p, info: { zone: 'hand', owner: p, index: i } });
+      });
+    }
+    const fieldRects = new Map<number, Rect>();
+    for (const pn of panels) {
+      const topOff = HDR + CH * 0.4 + 6;
+      fieldRects.set(pn.p, { x: pn.rect.x + 2, y: pn.rect.y + topOff, w: pn.rect.w - 4, h: pn.rect.h - topOff - 2 });
+    }
+    fieldRects.set(h, humanField);
+    panels.push({ p: h, rect: { x: 10, y: botTop + 2, w: W - 20, h: HDR } });
+
+    // ---- human hand (screen space: always full size at the bottom) ----
+    const hh = this.sortedHand(s, h, ui);
+    {
+      const m = hh.length;
+      const avail = humanHand.w - CWs - 20;
+      const step = m > 1 ? Math.min(CWs * 0.72, avail / (m - 1)) : 0;
+      const x0 = humanHand.x + humanHand.w / 2 - (step * (m - 1)) / 2;
+      const baseY = humanHand.y + humanHand.h - CHs / 2 - 12;
+      hh.forEach((id, i) => {
+        const mid = (m - 1) / 2;
+        const sel = ui.selected.has(id);
+        const arc = Math.pow((i - mid) / Math.max(1, mid), 2) * 6;
+        poses.set(id, { x: x0 + i * step, y: baseY + arc - (sel ? 18 : 0), rot: ((i - mid) / Math.max(1, mid)) * 2.2, scale: 1, z: 400 + i + (sel ? 200 : 0), zone: 'hand:' + h, info: { zone: 'hand', owner: h, index: i }, screen: true });
+      });
+    }
+
+    // ---- melds per field ----
+    const fieldItems = new Map<number, { key: string; n: number; meld: Meld; ghost: boolean }[]>();
+    for (let p = 0; p < n; p++) fieldItems.set(p, []);
+    for (const m of s.melds) {
+      fieldItems.get(m.home)!.push({ key: 'm' + m.id, n: m.cards.length, meld: m, ghost: false });
+      const contributors = new Set(m.cards.map((c) => c.owner));
+      for (const c of contributors) if (c !== m.home) fieldItems.get(c)!.push({ key: 'g' + m.id, n: m.cards.length, meld: m, ghost: true });
+    }
+    for (let p = 0; p < n; p++) {
+      const rect = fieldRects.get(p)!;
+      const items = fieldItems.get(p)!;
+      const isHuman = p === h;
+      const { scale, map } = this.packField(items, rect, isHuman ? 0.85 : 0.66, isHuman ? 0.34 : 0.27);
+      for (const it of items) {
+        const r = map.get(it.key)!;
+        const cw = CW * scale;
+        if (it.ghost) {
+          ghostSpecs.push({ rect: r, meld: it.meld, step: r.step, scale, viewer: p });
+          continue;
+        }
+        this.meldRects.set(it.meld.id, r);
+        it.meld.cards.forEach((mc, i) => {
+          poses.set(mc.id, {
+            x: r.x + cw / 2 + i * r.step,
+            y: r.y + (CH * scale) / 2,
+            rot: 0,
+            scale,
+            z: 200 + i,
+            zone: 'meld:' + it.meld.id,
+            info: { zone: 'meld', owner: mc.owner, meldId: it.meld.id, slot: i },
+          });
+        });
+      }
+    }
+
+    // ---- everything on the pile at the very start of a deal ----
+    if (opts.allOnPile) {
+      for (const [id, pz] of poses) {
+        const dp = poses.get(s.draw[0] ?? id) ?? pz;
+        poses.set(id, { ...pz, x: drawX, y: midY, rot: 0, scale: pileScale, z: pz.z < 150 ? pz.z : 1, zone: 'draw', info: { zone: 'draw' }, opacity: 1, screen: false });
+        void dp;
+      }
+    }
+
+    // ---- apply to DOM ----
+    const stamp = `${s.round}:${s.dealOrder.length}`;
+    const roundChanged = stamp !== this.prevStamp;
+    this.prevStamp = stamp;
+    const over = s.phase === 'roundOver';
+    this.zoneOf.clear();
+    const wild = s.wildRank;
+    for (const [id, el] of this.cardEls) {
+      const p = poses.get(id);
+      if (!p) { el.style.opacity = '0'; continue; }
+      this.zoneOf.set(id, p.info);
+      const z = p.zone;
+      const prev = this.prevZone.get(id);
+      if (prev !== undefined && prev !== z && !roundChanged) {
+        el.classList.add('moving');
+        window.setTimeout(() => el.classList.remove('moving'), 900);
+      }
+      this.prevZone.set(id, z);
+      const info = p.info;
+      let up = false;
+      if (info.zone === 'discard' || info.zone === 'meld') up = true;
+      else if (info.zone === 'hand') up = info.owner === h || over || ui.reveal.has(id);
+      if (ui.reveal.has(id)) up = true;
+      if (opts.allOnPile) up = false;
+      el.style.transitionDelay = (opts.delays?.get(id) ?? 0) + 'ms';
+      const cx = p.screen ? p.x : cam.px + p.x * S;
+      const cy = p.screen ? p.y : cam.py + p.y * S;
+      const sc = p.screen ? p.scale : p.scale * k;
+      el.style.transform = `translate(${(cx - CWs / 2).toFixed(1)}px, ${(cy - CHs / 2).toFixed(1)}px) rotate(${p.rot.toFixed(2)}deg) scale(${sc.toFixed(3)})`;
+      el.style.zIndex = String(Math.round(p.z));
+      el.style.opacity = '1';
+      el.classList.toggle('up', up);
+      el.classList.toggle('sel', ui.selected.has(id));
+      const isWild = isWildCard(id, wild);
+      el.classList.toggle('wildc', isWild && up);
+      // ownership ring for cards on someone else's meld
+      let own = '';
+      let tag = '';
+      let swappable = false;
+      let locked = false;
+      if (info.zone === 'meld') {
+        const m = s.melds.find((x) => x.id === info.meldId)!;
+        const mc = m.cards[info.slot!];
+        if (mc.owner !== m.home) own = s.config.players[mc.owner].color;
+        if (mc.wild) {
+          if (m.kind === 'run') tag = rankLabel(runSlotRank(m, info.slot!)) + SUITS[m.suit];
+          else tag = rankLabel(m.rank);
+          locked = isLockedWild(m, info.slot!, wild);
+          swappable = ui.swappable.has(`${m.id}:${info.slot}`);
+        }
+      }
+      el.style.setProperty('--own', own || 'transparent');
+      el.classList.toggle('foreign', !!own);
+      el.classList.toggle('swappable', swappable);
+      el.classList.toggle('locked', locked);
+      (el.querySelector('.tag') as HTMLElement).textContent = tag ? (locked ? '🔒' : '=') + tag : '';
+      const hovered = ui.hoverFrom !== null && info.zone === 'discard' && info.index! >= ui.hoverFrom;
+      el.classList.toggle('hl', hovered && !ui.hoverBad);
+      el.classList.toggle('nope', hovered && ui.hoverBad);
+      el.classList.toggle('must', ui.mustPlay === id);
+      el.classList.toggle('pile-live', info.zone === 'draw' && ui.canDraw && id === s.draw[s.draw.length - 1]);
+      el.classList.toggle('dimmed', info.zone === 'draw' && id !== s.draw[s.draw.length - 1]);
+    }
+
+    // ---- ghost mirrors (a player's view of melds they contributed to) ----
+    this.ghostLayer.innerHTML = '';
+    for (const g of ghostSpecs) {
+      const cw = CW * g.scale;
+      const box = document.createElement('div');
+      box.className = 'ghostmeld';
+      box.style.cssText = `left:${g.rect.x}px;top:${g.rect.y}px;width:${g.rect.w}px;height:${g.rect.h}px;`;
+      g.meld.cards.forEach((mc, i) => {
+        const r = cardRank(mc.id);
+        const su = cardSuit(mc.id);
+        const mine = mc.owner === g.viewer;
+        const d = document.createElement('div');
+        d.className = 'gcard' + (isRedSuit(su) ? ' red' : '') + (mine ? ' mine' : ' theirs');
+        d.style.cssText = `left:${i * g.step}px;width:${cw}px;height:${CH * g.scale}px;font-size:${Math.max(9, cw * 0.3)}px`;
+        d.innerHTML = `${rankLabel(r)}<br>${SUITS[su]}`;
+        box.appendChild(d);
+      });
+      this.ghostLayer.appendChild(box);
+    }
+
+    // ---- HTML overlays: panels + meld drop zones ----
+    this.zonesLayer.innerHTML = '';
+    for (const pn of panels) {
+      const p = pn.p;
+      const pc = s.config.players[p];
+      const d = document.createElement('div');
+      d.className = 'panel' + (s.turn === p && s.phase === 'turn' ? ' active' : '') + (p === h ? ' me' : '');
+      d.style.cssText = `left:${pn.rect.x}px;top:${pn.rect.y}px;width:${pn.rect.w}px;height:${pn.rect.h}px;--pc:${pc.color}`;
+      const badges: string[] = [];
+      if (s.dealer === p) badges.push('<b class="b dealer">Dealer</b>');
+      if (s.floating[p]) badges.push('<b class="b float">Floating</b>');
+      if (s.phase === 'roundOver' && s.winner === p) badges.push('<b class="b win">Out!</b>');
+      const total = s.totals[p];
+      d.innerHTML = `<div class="ph"><span class="dot"></span><span class="nm">${escapeHtml(pc.name)}</span>${badges.join('')}<span class="sc ${total < 0 ? 'neg' : ''}">${total} pts</span><span class="cnt">${s.hands[p].length} 🂠</span></div>`;
+      if (p !== h) d.classList.add('opp');
+      this.zonesLayer.appendChild(d);
+    }
+    for (const [id, r] of this.meldRects) {
+      const m = s.melds.find((x) => x.id === id)!;
+      const z = document.createElement('div');
+      z.className = 'mzone' + (ui.droppable.has(id) ? ' drop' : '');
+      z.dataset.meld = String(id);
+      z.style.cssText = `left:${r.x - 4}px;top:${r.y - 4}px;width:${r.w + 8}px;height:${r.h + 8}px;--pc:${s.config.players[m.home].color}`;
+      this.zonesLayer.appendChild(z);
+    }
+    // draw / discard labels (draw label above its pile, discard label below its fan so they never collide)
+    const lab = (x: number, y: number, tx: string, align: 'c' | 'l') => {
+      const d = document.createElement('div');
+      d.className = 'pilelabel' + (align === 'c' ? ' c' : '');
+      d.style.cssText = `left:${x}px;top:${y}px`;
+      d.textContent = tx;
+      this.zonesLayer.appendChild(d);
+    };
+    const labH = 15 / S;
+    lab(drawX, midY - (CH * pileScale) / 2 - labH - 2, `Draw ${s.draw.length}`, 'c');
+    lab(discStart, midY + (CH * pileScale) / 2 + 3, `Discards ${s.discard.length}`, 'l');
+    void cyc;
+  }
+}
+
+export function escapeHtml(t: string): string {
+  return t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}

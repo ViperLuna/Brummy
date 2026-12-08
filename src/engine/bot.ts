@@ -1,0 +1,160 @@
+import { cardPoints, cardRank, cardSuit, cyc, isWildCard, nextRandom } from './cards';
+import { applyAction, canTakeDiscard, swapOptions } from './game';
+import { enumeratePlays } from './plays';
+import type { Action, GameState, Level } from './types';
+
+interface Rng { rng: number }
+
+function tableScore(s: GameState, p: number): number {
+  const pts = s.config.points;
+  let t = 0;
+  for (const m of s.melds) for (const c of m.cards) if (c.owner === p) t += cardPoints(c.id, s.wildRank, pts);
+  return t;
+}
+function handScore(s: GameState, p: number): number {
+  return s.hands[p].reduce((a, id) => a + cardPoints(id, s.wildRank, s.config.points), 0);
+}
+
+/** How good is this state for player p (after their turn finished)? */
+function evaluate(s: GameState, p: number): number {
+  const base = tableScore(s, p) - handScore(s, p);
+  if (s.phase === 'roundOver') return s.winner === p ? 1000 + base : base - 200;
+  if (s.floating[p]) return base + 250;
+  return base;
+}
+
+/** Cards worth keeping: pairs for sets, neighbours for runs. */
+function synergy(s: GameState, p: number, id: number): number {
+  const hand = s.hands[p];
+  const r = cardRank(id);
+  const su = cardSuit(id);
+  let sc = 0;
+  for (const o of hand) {
+    if (o === id || isWildCard(o, s.wildRank)) continue;
+    if (cardRank(o) === r && cardSuit(o) !== su) sc += 1;
+    if (cardSuit(o) === su) {
+      const d = Math.abs(cyc(cardRank(o) - 1) - cyc(r - 1));
+      const dd = Math.min(d, 13 - d);
+      if (dd === 1) sc += 1.2;
+      else if (dd === 2) sc += 0.6;
+    }
+  }
+  for (const m of s.melds) {
+    if (m.kind === 'set' && m.rank === r && m.cards.length < s.config.maxSet) sc += 0.5;
+  }
+  return sc;
+}
+
+function chooseDiscard(s: GameState, p: number, rng: Rng, noise: number): number {
+  let best = s.hands[p][0];
+  let bestScore = -Infinity;
+  // Never hand back the single card just picked up from the discards (that would just pass the turn).
+  const justTook = s.takenCount === 1 && s.last?.type === 'take' ? s.last.cardIds[0] : -1;
+  const hand = s.hands[p];
+  const canAvoid = hand.some((id) => id !== justTook && !isWildCard(id, s.wildRank));
+  for (const id of hand) {
+    if (isWildCard(id, s.wildRank)) continue;
+    if (canAvoid && id === justTook) continue;
+    const sc = cardPoints(id, s.wildRank, s.config.points) - synergy(s, p, id) * 7 + nextRandom(rng) * noise;
+    if (sc > bestScore) { bestScore = sc; best = id; }
+  }
+  return best;
+}
+
+/** Plays out the rest of the turn on a clone; returns the action list and its value. */
+function simulate(s0: GameState, p: number, level: Level, rng: Rng, noise: number): { actions: Action[]; value: number } {
+  const s = structuredClone(s0);
+  const actions: Action[] = [];
+  const cfg = s.config;
+  const stopChance = level === 'easy' ? 0.35 : 0;
+  for (let guard = 0; guard < 30 && s.phase === 'turn' && s.turn === p && s.turnPhase === 'play'; guard++) {
+    const hand = s.hands[p];
+    let plays = enumeratePlays(s.melds, hand, s.wildRank, cfg, s.mustPlay ?? undefined);
+    if (s.mustPlay !== null) plays = plays.filter((x) => x.cardIds.includes(s.mustPlay!));
+    if (s.mustPlay === null && plays.length && nextRandom(rng) < stopChance) plays = [];
+    if (!plays.length) {
+      const a: Action = { type: 'discard', player: p, cardId: chooseDiscard(s, p, rng, noise) };
+      actions.push(a);
+      applyAction(s, a);
+      break;
+    }
+    let best = plays[0];
+    let bestScore = -Infinity;
+    for (const pl of plays) {
+      const left = hand.length - pl.cardIds.length;
+      let sc = pl.points + pl.cardIds.length * 2 + nextRandom(rng) * noise;
+      if (left === 1) sc += 600; // play, then discard the last card and win
+      else if (left === 0) sc += 150; // float
+      if (sc > bestScore) { bestScore = sc; best = pl; }
+    }
+    const a: Action = best.kind === 'meld'
+      ? { type: 'meld', player: p, cardIds: best.cardIds, optionKey: best.optionKey }
+      : { type: 'layoff', player: p, meldId: best.meldId!, cardIds: best.cardIds, optionKey: best.optionKey };
+    actions.push(a);
+    if (!applyAction(s, a).ok) break;
+    if (s.hands[p].length === 1 && s.mustPlay === null) {
+      const d: Action = { type: 'discard', player: p, cardId: s.hands[p][0] };
+      actions.push(d);
+      applyAction(s, d);
+      break;
+    }
+  }
+  return { actions, value: evaluate(s, p) };
+}
+
+function runs(level: Level): { n: number; noise: number } {
+  if (level === 'easy') return { n: 1, noise: 25 };
+  if (level === 'normal') return { n: 2, noise: 4 };
+  return { n: 8, noise: 14 };
+}
+
+function bestPlan(s: GameState, p: number, level: Level, rng: Rng) {
+  const { n, noise } = runs(level);
+  let best = simulate(s, p, level, rng, level === 'hard' ? 0 : noise);
+  for (let i = 1; i < n; i++) {
+    const r = simulate(s, p, level, rng, noise);
+    if (r.value > best.value) best = r;
+  }
+  return best;
+}
+
+/** The next single action the bot at s.turn wants to take. */
+export function botNextAction(s: GameState): Action | null {
+  if (s.phase !== 'turn') return null;
+  const p = s.turn;
+  const level = s.config.players[p].level;
+  const rng: Rng = { rng: (s.rng ^ (s.round * 7919) ^ (s.log.length * 104729)) | 0 };
+
+  if (s.turnPhase === 'start') {
+    const swaps = swapOptions(s, p);
+    if (swaps.length && !(level === 'easy' && nextRandom(rng) < 0.4)) {
+      const w = swaps[0];
+      return { type: 'swap', player: p, meldId: w.meldId, slot: w.slot, cardId: w.cardId };
+    }
+    // Compare drawing blind with each reasonable discard pickup.
+    const asPlay = (x: GameState) => { const c = structuredClone(x); c.turnPhase = 'play'; return c; };
+    const baseline = bestPlan(asPlay(s), p, level, rng).value - 6; // expected cost of an unknown card
+    let bestIdx = -1;
+    let bestVal = baseline;
+    const len = s.discard.length;
+    const lowest = Math.max(0, len - (level === 'easy' ? 1 : level === 'normal' ? 4 : 7));
+    for (let i = len - 1; i >= lowest; i--) {
+      if (!canTakeDiscard(s, p, i).ok) continue;
+      const c = structuredClone(s);
+      if (!applyAction(c, { type: 'take', player: p, index: i }).ok) continue;
+      // Only take if the card we grab gets used right away (stops endless swap-trading).
+      c.mustPlay = s.discard[i];
+      const plan = bestPlan(c, p, level, rng);
+      if (!plan.actions.length || plan.actions[0].type === 'discard') continue;
+      const v = plan.value + (level === 'hard' ? 0 : -1);
+      if (v > bestVal) { bestVal = v; bestIdx = i; }
+    }
+    if (level === 'easy' && nextRandom(rng) < 0.35) bestIdx = -1;
+    if (bestIdx >= 0) return { type: 'take', player: p, index: bestIdx };
+    if (s.draw.length === 0 && s.discard.length <= 1) return { type: 'take', player: p, index: s.discard.length - 1 };
+    return { type: 'draw', player: p };
+  }
+
+  const plan = bestPlan(s, p, level, rng);
+  return plan.actions[0] ?? { type: 'discard', player: p, cardId: s.hands[p][0] };
+}

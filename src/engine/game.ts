@@ -1,0 +1,284 @@
+import { cardName, cardPoints, cardRank, makeDeck, nextRandom, rankLabel, shuffle, isWildCard } from './cards';
+import { canSwap, findSwaps, layoffOptions, newMeldOptions } from './melds';
+import { existsPlayWith } from './plays';
+import type { Action, Config, GameState, Meld, Result, RoundRow } from './types';
+
+const err = (error: string): Result => ({ ok: false, error });
+const OK: Result = { ok: true };
+
+export function newGame(config: Config, seed: number = Date.now()): GameState {
+  const s: GameState = {
+    version: 1,
+    config: structuredClone(config),
+    rng: seed | 0,
+    round: 0,
+    dealer: 0,
+    totals: config.players.map(() => 0),
+    phase: 'roundOver',
+    wildRank: 0,
+    decksUsed: 1,
+    draw: [],
+    discard: [],
+    hands: config.players.map(() => []),
+    melds: [],
+    nextMeldId: 1,
+    firstCards: [],
+    dealOrder: [],
+    turn: 0,
+    turnPhase: 'start',
+    takenCount: 0,
+    mustPlay: null,
+    floating: config.players.map(() => false),
+    winner: null,
+    roundRows: [],
+    gameWinner: null,
+    last: null,
+    log: [],
+  };
+  s.dealer = Math.floor(nextRandom(s) * config.players.length);
+  startRound(s, true);
+  return s;
+}
+
+/** Deal a new round. The first round keeps the randomly-chosen dealer; later rounds rotate. */
+export function startRound(s: GameState, first = false): void {
+  const n = s.config.players.length;
+  if (!first) s.dealer = (s.dealer + 1) % n;
+  s.round += 1;
+  const needed = n * 11 + 2;
+  s.decksUsed = Math.max(s.config.decks || 1, Math.ceil(needed / 52));
+  s.draw = shuffle(makeDeck(s.decksUsed), s);
+  s.discard = [];
+  s.hands = s.config.players.map(() => []);
+  s.melds = [];
+  s.nextMeldId = 1;
+  s.firstCards = [];
+  s.dealOrder = [];
+  s.floating = s.config.players.map(() => false);
+  s.winner = null;
+  s.roundRows = [];
+  s.last = null;
+  s.mustPlay = null;
+  s.takenCount = 0;
+  s.turnPhase = 'start';
+
+  // Dealer is dealt to last. Each player's first card is face-up and decides how many extra they get.
+  let lastCard = -1;
+  for (let k = 1; k <= n; k++) {
+    const p = (s.dealer + k) % n;
+    const first = s.draw.pop()!;
+    s.hands[p].push(first);
+    s.firstCards[p] = first;
+    s.dealOrder.push({ card: first, to: p, faceUp: true });
+    const extra = s.config.handExtra[cardRank(first)] ?? 10;
+    for (let e = 0; e < extra; e++) {
+      const c = s.draw.pop()!;
+      s.hands[p].push(c);
+      s.dealOrder.push({ card: c, to: p, faceUp: false });
+      lastCard = c;
+    }
+    if (extra === 0) lastCard = first;
+  }
+  // The dealer's final card is turned face-up: its rank is wild for the round.
+  const rev = s.dealOrder[s.dealOrder.length - 1];
+  rev.faceUp = true;
+  s.wildRank = cardRank(lastCard);
+  s.discard.push(s.draw.pop()!);
+  s.turn = (s.dealer + 1) % n;
+  s.phase = 'turn';
+  s.log = [`Round ${s.round}: ${s.config.players[s.dealer].name} dealt. ${rankLabel(s.wildRank)}s are wild.`];
+}
+
+const nm = (s: GameState, p: number) => s.config.players[p].name;
+
+function reshuffleIfNeeded(s: GameState): void {
+  if (s.draw.length > 0 || s.discard.length <= 1) return;
+  const top = s.discard.pop()!;
+  s.draw = shuffle(s.discard, s);
+  s.discard = [top];
+  s.log.push('The draw pile ran out — discards reshuffled.');
+}
+
+function nextTurn(s: GameState): void {
+  s.turn = (s.turn + 1) % s.config.players.length;
+  s.turnPhase = 'start';
+  s.takenCount = 0;
+  s.mustPlay = null;
+}
+
+function afterPlay(s: GameState, p: number): void {
+  if (s.hands[p].length === 0) {
+    s.floating[p] = true;
+    s.last = { type: 'float', player: p, cardIds: [] };
+    s.log.push(`${nm(s, p)} is floating! (played their last card)`);
+    nextTurn(s);
+  }
+}
+
+export function scoreRound(s: GameState): RoundRow[] {
+  const pts = s.config.points;
+  return s.config.players.map((_, p) => {
+    let table = 0;
+    for (const m of s.melds) for (const c of m.cards) if (c.owner === p) table += cardPoints(c.id, s.wildRank, pts);
+    const hand = s.hands[p].reduce((a, id) => a + cardPoints(id, s.wildRank, pts), 0);
+    return { player: p, table, hand, delta: table - hand, total: s.totals[p] + table - hand };
+  });
+}
+
+function endRound(s: GameState, winner: number): void {
+  s.winner = winner;
+  s.roundRows = scoreRound(s);
+  s.roundRows.forEach((r) => (s.totals[r.player] = r.total));
+  s.phase = 'roundOver';
+  const goal = s.config.goal;
+  s.gameWinner = null;
+  if (goal > 0) {
+    const max = Math.max(...s.totals);
+    if (max >= goal) s.gameWinner = s.totals.indexOf(max);
+  }
+  s.log.push(`${nm(s, winner)} went out!`);
+}
+
+export function canTakeDiscard(s: GameState, player: number, index: number): Result {
+  if (index < 0 || index >= s.discard.length) return err('No such card.');
+  const k = s.discard.length - index;
+  if (k === 1) return OK;
+  const taken = s.discard.slice(index);
+  const hand = [...s.hands[player], ...taken];
+  if (!existsPlayWith(s.melds, hand, taken[0], s.wildRank, s.config)) {
+    return err(`You can't take that many — ${cardName(taken[0])} (the bottom card) has no play.`);
+  }
+  return OK;
+}
+
+export function swapOptions(s: GameState, player: number) {
+  return findSwaps(s.melds, s.hands[player], s.wildRank);
+}
+
+export function applyAction(s: GameState, a: Action): Result {
+  if (s.phase !== 'turn') return err('The round is over.');
+  if (a.player !== s.turn) return err("It's not your turn.");
+  const p = a.player;
+  const cfg = s.config;
+  const hand = s.hands[p];
+
+  switch (a.type) {
+    case 'swap': {
+      if (s.turnPhase !== 'start') return err('Swap before you draw.');
+      const m = s.melds.find((x) => x.id === a.meldId);
+      if (!m) return err('No such play.');
+      if (!hand.includes(a.cardId)) return err("You don't hold that card.");
+      if (!canSwap(m, a.slot, a.cardId, s.wildRank)) return err("That card can't replace that wild.");
+      const old = m.cards[a.slot];
+      m.cards[a.slot] = { id: a.cardId, owner: old.owner, wild: false };
+      hand.splice(hand.indexOf(a.cardId), 1);
+      hand.push(old.id);
+      s.last = { type: 'swap', player: p, cardIds: [a.cardId, old.id], meldId: m.id };
+      s.log.push(`${nm(s, p)} swapped ${cardName(a.cardId)} for a wild.`);
+      return OK;
+    }
+    case 'draw': {
+      if (s.turnPhase !== 'start') return err('You already drew.');
+      reshuffleIfNeeded(s);
+      if (s.draw.length === 0) return err('The draw pile is empty — take from the discards.');
+      const c = s.draw.pop()!;
+      hand.push(c);
+      s.turnPhase = 'play';
+      s.takenCount = 0;
+      s.mustPlay = null;
+      s.last = { type: 'draw', player: p, cardIds: [c] };
+      s.log.push(`${nm(s, p)} drew a card.`);
+      return OK;
+    }
+    case 'take': {
+      if (s.turnPhase !== 'start') return err('You already drew.');
+      const chk = canTakeDiscard(s, p, a.index);
+      if (!chk.ok) return chk;
+      const taken = s.discard.splice(a.index);
+      hand.push(...taken);
+      s.turnPhase = 'play';
+      s.takenCount = taken.length;
+      s.mustPlay = taken.length > 1 ? taken[0] : null;
+      s.last = { type: 'take', player: p, cardIds: taken };
+      s.log.push(`${nm(s, p)} took ${taken.length} from the discards.`);
+      return OK;
+    }
+    case 'meld':
+    case 'layoff': {
+      if (s.turnPhase !== 'play') return err('Draw first.');
+      const ids = a.cardIds;
+      if (!ids.length || new Set(ids).size !== ids.length || !ids.every((i) => hand.includes(i))) return err('Those cards are not in your hand.');
+      if (s.mustPlay !== null && !ids.includes(s.mustPlay)) {
+        return err(`Your first play must use ${cardName(s.mustPlay)} (the bottom card you picked up).`);
+      }
+      const used = (): void => {
+        for (const i of ids) hand.splice(hand.indexOf(i), 1);
+        if (s.mustPlay !== null && ids.includes(s.mustPlay)) s.mustPlay = null;
+      };
+      if (a.type === 'meld') {
+        const opts = newMeldOptions(ids, s.wildRank, cfg);
+        if (!opts.length) return err(explainBadMeld(ids, s));
+        const o = a.optionKey ? opts.find((x) => x.key === a.optionKey) : opts.length === 1 ? opts[0] : undefined;
+        if (!o) return err('Which way should that go? Pick an option.');
+        const meld: Meld = {
+          id: s.nextMeldId++,
+          kind: o.kind,
+          home: p,
+          rank: o.rank,
+          suit: o.suit,
+          start: o.start,
+          cards: o.order.map((id) => ({ id, owner: p, wild: isWildCard(id, s.wildRank) })),
+        };
+        s.melds.push(meld);
+        used();
+        s.last = { type: 'meld', player: p, cardIds: ids, meldId: meld.id };
+        s.log.push(`${nm(s, p)} laid down a ${o.kind}.`);
+      } else {
+        const m = s.melds.find((x) => x.id === a.meldId);
+        if (!m) return err('No such play.');
+        const opts = layoffOptions(m, ids, s.wildRank, cfg);
+        if (!opts.length) return err("Those cards don't fit there.");
+        const o = a.optionKey ? opts.find((x) => x.key === a.optionKey) : opts.length === 1 ? opts[0] : undefined;
+        if (!o) return err('Front or back? Pick an option.');
+        const mk = (id: number) => ({ id, owner: p, wild: isWildCard(id, s.wildRank) });
+        if (m.kind === 'run') {
+          m.cards = [...o.front.map(mk), ...m.cards, ...o.back.map(mk)];
+          m.start = (((m.start - o.front.length) % 13) + 13) % 13;
+        } else {
+          m.cards.push(...o.back.map(mk));
+        }
+        used();
+        s.last = { type: 'layoff', player: p, cardIds: ids, meldId: m.id };
+        s.log.push(`${nm(s, p)} played onto ${m.home === p ? 'their own' : nm(s, m.home) + "'s"} ${m.kind}.`);
+      }
+      afterPlay(s, p);
+      return OK;
+    }
+    case 'discard': {
+      if (s.turnPhase !== 'play') return err('Draw first.');
+      if (s.mustPlay !== null) return err(`You must play ${cardName(s.mustPlay)} before you can discard.`);
+      if (!hand.includes(a.cardId)) return err("You don't hold that card.");
+      hand.splice(hand.indexOf(a.cardId), 1);
+      s.discard.push(a.cardId);
+      s.last = { type: 'discard', player: p, cardIds: [a.cardId] };
+      s.log.push(`${nm(s, p)} discarded ${cardName(a.cardId)}.`);
+      if (hand.length === 0) endRound(s, p);
+      else nextTurn(s);
+      return OK;
+    }
+  }
+}
+
+function explainBadMeld(ids: number[], s: GameState): string {
+  const cfg = s.config;
+  if (ids.length < cfg.minMeld) return `A run or set needs at least ${cfg.minMeld} cards.`;
+  const nat = ids.filter((i) => !isWildCard(i, s.wildRank));
+  if (new Set(nat.map(cardRank)).size === 1 && nat.length > 1) {
+    if (ids.length > cfg.maxSet) return `A set can only have ${cfg.maxSet} cards.`;
+    return 'A set needs different suits.';
+  }
+  if (nat.length < cfg.minRunNaturals) return `A run needs at least ${cfg.minRunNaturals} real (non-wild) cards.`;
+  return "Those cards don't make a run or a set.";
+}
+
+export { canSwap };
