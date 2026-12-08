@@ -1139,6 +1139,7 @@ function showHostForm(error = ''): void {
     try {
       const ep = await hostEndpoint(transportKind());
       hostSes = new HostSession(ep, name, hostHooks());
+      ep.onIncoming?.((info) => toast(info));
       renderHostLobby();
     } catch (e) { showHostForm((e as Error).message); }
   };
@@ -1379,7 +1380,8 @@ function showJoinForm(error = '', code = '', name = savedName()): void {
 
 let guestLobbyOpen = false;
 async function joinGame(code: string, name: string): Promise<void> {
-  showModal('<h2>Connecting…</h2><p class="sub">Looking for that room.</p>');
+  const wait = showModal('<h2>Connecting…</h2><p class="sub" id="cStatus">Looking for that room.</p>');
+  const setStatus = (s: string) => { const el = wait.querySelector('#cStatus'); if (el) el.textContent = s; };
   try {
     guestSes = await GuestSession.connect(transportKind(), code, name, myToken(), {
       onLobby: (l) => renderGuestLobby(l),
@@ -1397,7 +1399,7 @@ async function joinGame(code: string, name: string): Promise<void> {
         const sh = showModal(`<h2>Disconnected</h2><p>${escapeHtml(reason)}</p><div class="foot"><button class="primary" id="dOk">OK</button></div>`);
         sh.querySelector<HTMLElement>('#dOk')!.onclick = () => location.reload();
       },
-    });
+    }, setStatus);
   } catch (e) { showJoinForm((e as Error).message, code, name); return; }
   botToken++;
   clearRummyTimers();

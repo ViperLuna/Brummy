@@ -12,6 +12,8 @@ export interface Conn {
 export interface HostEndpoint {
   code: string;
   onConnection(cb: (c: Conn) => void): void;
+  /** someone has started connecting (before the link is up) — useful for diagnosing */
+  onIncoming?(cb: (info: string) => void): void;
   close(): void;
 }
 
@@ -26,6 +28,8 @@ export function makeCode(len = 5, rand: () => number = Math.random): string {
 export const normalizeCode = (c: string): string => c.toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 const PEER_PREFIX = 'brummy-';
+const CONNECT_TIMEOUT_MS = 25000;
+const log = (...a: unknown[]) => console.info('[brummy-net]', ...a);
 
 // ---------------------------------------------------------------- PeerJS
 function wrapPeerConn(conn: import('peerjs').DataConnection): Conn {
@@ -55,30 +59,47 @@ async function peerHost(): Promise<HostEndpoint> {
       });
     }).catch((e) => { peer.destroy(); throw e; });
     if (!ok) { peer.destroy(); continue; }
+    log('room registered with the matchmaking server as', PEER_PREFIX + code);
     let cb: (c: Conn) => void = () => {};
+    let incoming: (info: string) => void = () => {};
     peer.on('connection', (conn) => {
-      conn.on('open', () => cb(wrapPeerConn(conn)));
+      log('incoming connection request from', conn.peer);
+      incoming('Someone is trying to connect…');
+      conn.on('iceStateChanged', (st) => log('host ICE state:', st));
+      conn.on('open', () => { log('host data link open'); cb(wrapPeerConn(conn)); });
     });
-    return { code, onConnection: (f) => { cb = f; }, close: () => peer.destroy() };
+    // if the link to the matchmaking server drops (sleepy tab, wifi blip), get back on it so new friends can still find us
+    peer.on('disconnected', () => { log('lost the matchmaking server, reconnecting'); try { peer.reconnect(); } catch { /* destroyed */ } });
+    return { code, onConnection: (f) => { cb = f; }, onIncoming: (f) => { incoming = f; }, close: () => peer.destroy() };
   }
   throw new Error('Could not create a room code. Try again.');
 }
 
-async function peerJoin(code: string): Promise<Conn> {
+async function peerJoin(code: string, onStatus: (s: string) => void = () => {}): Promise<Conn> {
   const { Peer } = await import('peerjs');
+  onStatus('Contacting the matchmaking server…');
   const peer = new Peer({ debug: 0 });
   await new Promise<void>((resolve, reject) => {
     const timer = window.setTimeout(() => reject(new Error('Could not reach the matchmaking server (timed out).')), 12000);
-    peer.on('open', () => { window.clearTimeout(timer); resolve(); });
+    peer.on('open', () => { window.clearTimeout(timer); log('guest registered as', peer.id); resolve(); });
     peer.on('error', (e: { message?: string }) => { window.clearTimeout(timer); reject(new Error(e.message || 'Could not reach the matchmaking server.')); });
   }).catch((e) => { peer.destroy(); throw e; });
+  onStatus('Reaching the host…');
   const conn = peer.connect(PEER_PREFIX + code, { reliable: true, serialization: 'json' });
+  let ice = 'not started';
+  conn.on('iceStateChanged', (st) => { ice = String(st); log('guest ICE state:', st); onStatus(`Connecting to the host (network check: ${st})…`); });
   await new Promise<void>((resolve, reject) => {
-    const timer = window.setTimeout(() => reject(new Error('No game found with that code (or the connection was blocked).')), 12000);
-    conn.on('open', () => { window.clearTimeout(timer); resolve(); });
-    peer.on('error', (e: { type?: string }) => {
+    const timer = window.setTimeout(() => reject(new Error(
+      ice === 'not started'
+        ? 'The host never answered. Check the code, and that the host is still on the "Your room" screen.'
+        : `Found the host but couldn't open a direct connection (network check: ${ice}). A VPN, firewall or strict Wi-Fi can block this.`,
+    )), CONNECT_TIMEOUT_MS);
+    conn.on('open', () => { window.clearTimeout(timer); log('guest data link open'); resolve(); });
+    conn.on('error', (e) => { log('connection error', e); });
+    peer.on('error', (e: { type?: string; message?: string }) => {
+      log('peer error', e.type, e.message);
       window.clearTimeout(timer);
-      reject(new Error(e.type === 'peer-unavailable' ? 'No game found with that code.' : 'Could not connect to that game.'));
+      reject(new Error(e.type === 'peer-unavailable' ? 'No game found with that code. Check it, and that the host is still on the "Your room" screen.' : `Could not connect to that game (${e.type ?? 'error'}).`));
     });
   }).catch((e) => { peer.destroy(); throw e; });
   const c = wrapPeerConn(conn);
@@ -149,6 +170,6 @@ function localJoin(code: string): Promise<Conn> {
 export async function hostEndpoint(kind: TransportKind): Promise<HostEndpoint> {
   return kind === 'local' ? localHost(makeCode()) : peerHost();
 }
-export async function connectToHost(kind: TransportKind, code: string): Promise<Conn> {
-  return kind === 'local' ? localJoin(code) : peerJoin(code);
+export async function connectToHost(kind: TransportKind, code: string, onStatus?: (s: string) => void): Promise<Conn> {
+  return kind === 'local' ? localJoin(code) : peerJoin(code, onStatus);
 }

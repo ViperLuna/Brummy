@@ -229,9 +229,9 @@ export class GuestSession {
 
   private constructor(private hooks: GuestHooks, private now: () => number = () => Date.now()) {}
 
-  static async connect(kind: TransportKind, code: string, name: string, token: string, hooks: GuestHooks): Promise<GuestSession> {
+  static async connect(kind: TransportKind, code: string, name: string, token: string, hooks: GuestHooks, onStatus?: (s: string) => void): Promise<GuestSession> {
     const gs = new GuestSession(hooks);
-    gs.conn = await connectToHost(kind, code);
+    gs.conn = await connectToHost(kind, code, onStatus);
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => { gs.conn.close(); reject(new Error('The host did not answer.')); }, 8000);
       gs.conn.on({
