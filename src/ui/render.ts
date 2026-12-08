@@ -46,6 +46,10 @@ export interface RenderOpts {
   allOnPile?: boolean;
   /** the deck sits at this player's seat while dealing */
   pileAt?: number;
+  /** online play: current card id (real or hidden alias) -> stable per-card key */
+  keys?: Record<number, number>;
+  /** online play: first key; real card ids are < keyBase, hidden aliases are >= keyBase */
+  keyBase?: number;
   /** only the undealt cards (draw pile + the card that will be turned up) stay on the deck */
   holdRest?: boolean;
   /** the draw pile has slid to its spot; the future discard still sits on top of it */
@@ -82,19 +86,31 @@ export class Scene {
   /** Last computed camera geometry, used by the input code for pan / zoom clamping. */
   view = { fit: 1, worldW: 1, worldH: 1, viewH: 1, W: 1 };
 
-  private ensureCards(count: number): void {
-    for (const [id, el] of this.cardEls) if (id >= count) { el.remove(); this.cardEls.delete(id); }
-    for (let id = 0; id < count; id++) {
-      if (this.cardEls.has(id)) continue;
-      const r = cardRank(id);
-      const s = cardSuit(id);
+  /** One element per physical card, keyed by base..base+count-1 (solo: the card id itself). */
+  private ensureCards(base: number, count: number): void {
+    for (const [key, el] of this.cardEls) if (key < base || key >= base + count) { el.remove(); this.cardEls.delete(key); }
+    for (let key = base; key < base + count; key++) {
+      if (this.cardEls.has(key)) continue;
       const el = document.createElement('div');
-      el.className = 'card' + (isRedSuit(s) ? ' red' : '');
-      el.dataset.id = String(id);
-      el.innerHTML = `<div class="flip"><div class="face"><span class="corner tl">${rankLabel(r)}<br>${SUITS[s]}</span><span class="pip">${SUITS[s]}</span><span class="corner br">${rankLabel(r)}<br>${SUITS[s]}</span><span class="tag"></span></div><div class="back"></div></div>`;
+      el.className = 'card';
+      el.dataset.id = String(key);
+      el.innerHTML = `<div class="flip"><div class="face"><span class="corner tl"></span><span class="pip"></span><span class="corner br"></span><span class="tag"></span></div><div class="back"></div></div>`;
+      if (base === 0) this.setFace(el, key); // solo: the element is that card
       this.cardsLayer.appendChild(el);
-      this.cardEls.set(id, el);
+      this.cardEls.set(key, el);
     }
+  }
+
+  /** Paint a card's face (ranks and suits) onto its element. */
+  private setFace(el: HTMLElement, id: number): void {
+    const r = cardRank(id);
+    const s = cardSuit(id);
+    const corner = `${rankLabel(r)}<br>${SUITS[s]}`;
+    el.classList.toggle('red', isRedSuit(s));
+    (el.querySelector('.tl') as HTMLElement).innerHTML = corner;
+    (el.querySelector('.br') as HTMLElement).innerHTML = corner;
+    (el.querySelector('.pip') as HTMLElement).textContent = SUITS[s];
+    el.dataset.face = String(id);
   }
 
   private sortedHand(s: GameState, p: number, ui: UIState): number[] {
@@ -166,7 +182,8 @@ export class Scene {
     this.CH = CH;
     this.table.style.setProperty('--cw', CWs + 'px');
     this.table.style.setProperty('--ch', CHs + 'px');
-    this.ensureCards(52 * s.decksUsed);
+    const keyBase = opts.keyBase ?? 0;
+    this.ensureCards(keyBase, 52 * s.decksUsed);
 
     // camera
     const cam = ui.cam;
@@ -349,17 +366,23 @@ export class Scene {
     const over = s.phase === 'roundOver';
     this.zoneOf.clear();
     const wild = s.wildRank;
-    for (const [id, el] of this.cardEls) {
-      const p = poses.get(id);
-      if (!p) { el.style.opacity = '0'; continue; }
+    const keyOf = (cid: number) => opts.keys?.[cid] ?? cid;
+    const curByKey = new Map<number, number>();
+    for (const cid of poses.keys()) curByKey.set(keyOf(cid), cid);
+    for (const [key, el] of this.cardEls) {
+      const id = curByKey.get(key);
+      const p = id === undefined ? undefined : poses.get(id);
+      if (id === undefined || !p) { el.style.opacity = '0'; continue; }
+      el.dataset.id = String(id);
+      if (id < (keyBase || Infinity) && el.dataset.face !== String(id)) this.setFace(el, id); // a card we can see now
       this.zoneOf.set(id, p.info);
       const z = p.zone;
-      const prev = this.prevZone.get(id);
+      const prev = this.prevZone.get(key);
       if (prev !== undefined && prev !== z && !roundChanged) {
         el.classList.add('moving');
         window.setTimeout(() => el.classList.remove('moving'), 900);
       }
-      this.prevZone.set(id, z);
+      this.prevZone.set(key, z);
       const info = p.info;
       let up = false;
       if (info.zone === 'discard' || info.zone === 'meld') up = true;
