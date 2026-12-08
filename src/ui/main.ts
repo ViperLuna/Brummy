@@ -260,7 +260,7 @@ function focusArea(p: number): void {
   ui.cam = { zoom, px, py };
   refresh();
   focused = { p, zoom: ui.cam.zoom, px: ui.cam.px, py: ui.cam.py }; // as clamped by the renderer
-  if (!focusHinted) { focusHinted = true; toast(`Showing ${pname(p)}'s area. Tap it again, or "Fit view", to zoom back out.`); }
+  if (!focusHinted) { focusHinted = true; toast(`Showing ${pname(p)}'s area. Tap it again, or the round button in the corner, to zoom back out.`); }
 }
 
 // ---------------------------------------------------------------- Rummy calls

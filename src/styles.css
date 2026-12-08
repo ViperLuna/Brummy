@@ -153,3 +153,11 @@ summary { cursor: pointer; color: #cfe9dc; }
 @keyframes rglow { 50% { box-shadow: 0 0 0 4px #ff5fa8, 0 0 18px #ff5fa8; } }
 #status .rm { color: #ff8cc6; }
 @media (max-width: 640px) { .btns button { padding: 7px 7px; font-size: 12.5px; } }
+
+/* ---- floating "back to full view" button ---- */
+.fitbtn { position: absolute; top: 10px; right: 10px; z-index: 40; width: 46px; height: 46px; padding: 0; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; color: #fff; background: rgba(0,0,0,.38);
+  border: 2px dashed rgba(255,255,255,.75); backdrop-filter: blur(2px); box-shadow: 0 2px 10px rgba(0,0,0,.35); animation: fitin .25s ease-out; }
+.fitbtn[hidden] { display: none; }
+.fitbtn:hover:not(:disabled) { background: rgba(0,0,0,.55); border-style: solid; }
+@keyframes fitin { from { transform: scale(.6); opacity: 0; } to { transform: none; opacity: 1; } }

@@ -13,13 +13,17 @@
         <div class="brand">BEAST RUMMY <small>“Brummy”</small></div>
         <div id="hud"></div>
         <div class="spacer"></div>
-        <button id="btnFit" class="ghostbtn" hidden title="Zoom out to see the whole table">Fit view</button>
         <button id="btnSort" class="ghostbtn" title="Change how your hand is sorted">Sort: suit</button>
         <button id="btnMenu" class="ghostbtn">Menu</button>
       </header>
       <main id="table">
         <div id="world"><div id="zones"></div><div id="ghosts"></div></div>
         <div id="cards"></div>
+        <button id="btnFit" class="fitbtn" hidden aria-label="Back to the full table view" title="Back to the full table view">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 9h5V4M20 9h-5V4M4 15h5v5M20 15h-5v5" />
+          </svg>
+        </button>
         <div id="toast"></div>
       </main>
       <footer id="actions">
