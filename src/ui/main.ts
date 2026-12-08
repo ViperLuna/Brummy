@@ -827,7 +827,13 @@ window.addEventListener('keydown', (e) => {
   else if ((e.key === 'r' || e.key === 'R') && !btnRummy.disabled) callRummyHuman();
 });
 
+let lastTableSize = '';
 new ResizeObserver(() => {
+  // only a real size change needs a re-layout; ignore tiny jitters so cards in flight aren't cut short
+  const r = tableEl.getBoundingClientRect();
+  const k = `${Math.round(r.width / 4)}x${Math.round(r.height / 4)}`;
+  if (k === lastTableSize) return;
+  lastTableSize = k;
   pauseAnim();
   if (state) refresh();
 }).observe(tableEl);
