@@ -72,6 +72,10 @@ const replacedSeats = new Set<number>(); // host: seats a bot has taken over
 let guestHold: string | null = null; // guest: the host's "waiting…" message
 const remoteQueue: [number, Action][] = [];
 const holdNow = () => paused || holdSeats.size > 0;
+const holdReason = new Map<number, 'disconnected' | 'timeout'>();
+let turnClock: { seat: number; end: number } | null = null; // the running turn timer, for the HUD
+let clockTimer: number | undefined;
+let clockKey = '';
 let roundModalDismissed = false;
 let lastPointerType = 'mouse';
 
@@ -93,7 +97,7 @@ function broadcast(deal: boolean): void {
 function save(opts: { deal?: boolean } = {}): void {
   if (!state) return;
   if (role === 'guest') return;
-  if (role === 'host') { broadcast(!!opts.deal); return; } // online games aren't autosaved over your solo game
+  if (role === 'host') { broadcast(!!opts.deal); syncClock(); return; } // online games aren't autosaved over your solo game
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(state)); } catch { /* storage full or blocked */ }
 }
 function loadSave(): GameState | null {
@@ -158,7 +162,8 @@ function updateHud(): void {
     `<span class="chip rd">Round ${s.round}</span>` +
     `<span class="chip wildchip">Wild: ${ui.dealing && !ui.reveal.has(s.dealOrder[s.dealOrder.length - 1].card) ? '?' : rankLabel(s.wildRank) + 's'}</span>` +
     `<span class="chip">${escapeHtml(pname(s.dealer))} dealt</span>` +
-    `<span class="chip">${goal}</span>`;
+    `<span class="chip">${goal}</span>` +
+    (turnClock ? (() => { const left = Math.max(0, Math.ceil((turnClock.end - Date.now()) / 1000)); return `<span class="chip timer${left <= 10 ? ' low' : ''}">⏱ ${escapeHtml(pname(turnClock.seat))} ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}</span>`; })() : '');
 }
 
 function updateStatus(msg?: string): void {
@@ -325,6 +330,7 @@ async function playDeal(): Promise<void> {
   if (tok !== botToken) return;
   if (role === 'guest' && heldView) { const h = heldView; heldView = null; applyView(h.v, h.deal); return; }
   flushRemote();
+  syncClock();
   next();
 }
 
@@ -1138,7 +1144,7 @@ function showHostForm(error = ''): void {
   };
 }
 
-const lobbySettings = { seats: 0, level: 'normal', goal: 500 };
+const lobbySettings = { seats: 0, level: 'normal', goal: 500, timer: Number(new URLSearchParams(location.search).get('timer')) || 90 };
 
 function renderHostLobby(): void {
   const h = hostSes;
@@ -1155,13 +1161,15 @@ function renderHostLobby(): void {
     <div class="row"><label>Table size</label><select id="oSeats">${[2, 3, 4, 5, 6].map((n) => `<option value="${n}" ${n === seats ? 'selected' : ''} ${n < humans ? 'disabled' : ''}>${n} players</option>`).join('')}</select></div>
     <div class="row"><label>Bots fill empty seats</label><select id="oLevel">${['easy', 'normal', 'hard', 'mixed'].map((l) => `<option value="${l}" ${l === lobbySettings.level ? 'selected' : ''}>${l[0].toUpperCase() + l.slice(1)}</option>`).join('')}</select></div>
     <div class="row"><label>Goal points <span class="sub">(0 = endless)</span></label><input id="oGoal" type="number" min="0" step="50" value="${lobbySettings.goal}" style="width:90px"></div>
+    <div class="row"><label>Turn timer <span class="sub">(guests)</span></label><select id="oTimer">${[[0, 'Off'], [30, '30 seconds'], [60, '60 seconds'], [90, '90 seconds'], [120, '2 minutes'], [180, '3 minutes']].map(([n, l]) => `<option value="${n}" ${n === lobbySettings.timer ? 'selected' : ''}>${l}</option>`).join('')}${[0, 30, 60, 90, 120, 180].includes(lobbySettings.timer) ? '' : `<option value="${lobbySettings.timer}" selected>${lobbySettings.timer} seconds</option>`}</select></div>
     <div class="foot"><button id="oClose" class="ghostbtn">Close room</button><button id="oStart" class="primary" ${h.guests.length ? '' : 'disabled'}>${h.guests.length ? 'Start game' : 'Waiting for friends…'}</button></div>`);
   const sync = () => {
     lobbySettings.seats = Number(sh.querySelector<HTMLSelectElement>('#oSeats')!.value);
     lobbySettings.level = sh.querySelector<HTMLSelectElement>('#oLevel')!.value;
     lobbySettings.goal = Math.max(0, Number(sh.querySelector<HTMLInputElement>('#oGoal')!.value) || 0);
+    lobbySettings.timer = Number(sh.querySelector<HTMLSelectElement>('#oTimer')!.value) || 0;
   };
-  for (const id of ['#oSeats', '#oLevel', '#oGoal']) sh.querySelector<HTMLElement>(id)!.onchange = sync;
+  for (const id of ['#oSeats', '#oLevel', '#oGoal', '#oTimer']) sh.querySelector<HTMLElement>(id)!.onchange = sync;
   sh.querySelector<HTMLElement>('#oClose')!.onclick = () => { h.close(); hostSes = null; showOnline(); };
   sh.querySelector<HTMLElement>('#oStart')!.onclick = () => {
     sync();
@@ -1198,8 +1206,11 @@ function startOnlineGame(cfg: Config): void {
   paused = false;
   viewKeys = null;
   holdSeats.clear();
+  holdReason.clear();
   replacedSeats.clear();
   remoteQueue.length = 0;
+  turnClock = null;
+  clockKey = '';
   resetChat();
   save({ deal: true });
   void playDeal();
@@ -1213,7 +1224,9 @@ function hostHooks(): HostHooks {
     onDisconnect: (g) => {
       if (role !== 'host' || !state) return;
       holdSeats.add(g.seat);
+      holdReason.set(g.seat, 'disconnected');
       hostSes?.sendHold(holdText());
+      syncClock();
       refresh();
       showHostHold();
     },
@@ -1221,10 +1234,13 @@ function hostHooks(): HostHooks {
       if (role !== 'host' || !state || !hostSes) return;
       if (replacedSeats.has(g.seat)) { replacedSeats.delete(g.seat); state.config.players[g.seat].kind = 'human'; }
       holdSeats.delete(g.seat);
+      holdReason.delete(g.seat);
       hostSes.sendView(g, viewFor(state, g.seat, hostSes.perm));
       hostSes.sendHold(holdSeats.size ? holdText() : null);
       if (!holdSeats.size && holdModalOpen) { holdModalOpen = false; hideModal(); }
       toast(`${g.name} reconnected.`);
+      syncClock();
+      broadcastClock();
       refresh();
       next();
     },
@@ -1233,7 +1249,8 @@ function hostHooks(): HostHooks {
 }
 
 let holdModalOpen = false;
-const holdText = (): string => `${[...holdSeats].map(pname).join(' and ')} disconnected. Waiting for the host to decide…`;
+const holdText = (): string =>
+  [...holdSeats].map((s) => `${pname(s)} ${holdReason.get(s) === 'timeout' ? 'ran out of time' : 'disconnected'}`).join(' · ') + '. Waiting for the host to decide…';
 
 function replaceWithBot(seat: number): void {
   if (!state || role !== 'host') return;
@@ -1242,24 +1259,83 @@ function replaceWithBot(seat: number): void {
   pc.level = 'normal';
   replacedSeats.add(seat);
   holdSeats.delete(seat);
+  holdReason.delete(seat);
   hostSes?.sendHold(holdSeats.size ? holdText() : null);
   toast(`${pc.name} is now a bot.`);
   if (!holdSeats.size && holdModalOpen) { holdModalOpen = false; hideModal(); }
+  syncClock();
   refresh();
   next();
 }
 
 function showHostHold(): void {
   if (!holdSeats.size || !state) return;
-  const rows = [...holdSeats].map((s) => `<button data-bot="${s}">Replace ${escapeHtml(pname(s))} with a bot</button>`).join('');
-  const sh = showModal(`<h2>Player disconnected</h2>
-    <p>${escapeHtml(holdText().replace(' Waiting for the host to decide…', ''))} The table is paused.</p>
-    <p class="sub">If they come back with the same browser tab they'll get their seat back. Or let a bot take over now.</p>
-    <div class="menu">${rows}<button id="hWait" class="ghostbtn">Keep waiting</button></div>`);
+  const rows = [...holdSeats].map((s) => {
+    const late = holdReason.get(s) === 'timeout';
+    return `${late ? `<button data-wait="${s}">Give ${escapeHtml(pname(s))} more time</button>` : ''}<button data-bot="${s}">Replace ${escapeHtml(pname(s))} with a bot</button>`;
+  }).join('');
+  const timedOut = [...holdSeats].some((s) => holdReason.get(s) === 'timeout');
+  const sh = showModal(`<h2>${timedOut ? 'Out of time' : 'Player disconnected'}</h2>
+    <p>${escapeHtml(holdText().replace(' Waiting for the host to decide…', ''))}. The table is paused.</p>
+    <p class="sub">${timedOut ? 'Give them a fresh turn timer, or let a bot take over their seat.' : "If they come back with the same browser tab they'll get their seat back. Or let a bot take over now."}</p>
+    <div class="menu">${rows}<button id="hWait" class="ghostbtn">Decide later</button></div>`);
   holdModalOpen = true;
   sh.querySelectorAll<HTMLElement>('[data-bot]').forEach((b) => { b.onclick = () => replaceWithBot(Number(b.dataset.bot)); });
+  sh.querySelectorAll<HTMLElement>('[data-wait]').forEach((b) => { b.onclick = () => giveMoreTime(Number(b.dataset.wait)); });
   sh.querySelector<HTMLElement>('#hWait')!.onclick = () => { holdModalOpen = false; hideModal(); };
 }
+
+// ---- turn timer (host runs it for remote players; everyone sees the countdown)
+function broadcastClock(): void {
+  hostSes?.sendTimer(turnClock ? turnClock.seat : null, turnClock ? Math.max(0, turnClock.end - Date.now()) : 0);
+}
+
+function syncClock(): void {
+  if (role !== 'host') return; // guests just display what the host tells them
+  if (!state || !hostSes?.started || !lobbySettings.timer) { stopClock(); return; }
+  const s = state;
+  const seat = s.turn;
+  if (s.phase !== 'turn' || s.lastCall || holdSeats.size || seat === 0 || s.config.players[seat].kind !== 'human') { stopClock(); return; }
+  if (ui.dealing) return; // the clock starts once the deal animation is over
+  const key = `${s.round}:${seat}:${s.discardCount}`;
+  if (key === clockKey && turnClock) return; // same turn: keep the clock running
+  window.clearTimeout(clockTimer);
+  clockKey = key;
+  const ms = lobbySettings.timer * 1000;
+  turnClock = { seat, end: Date.now() + ms };
+  broadcastClock();
+  clockTimer = window.setTimeout(() => onTimeout(seat, key), ms);
+  updateHud();
+}
+
+function stopClock(): void {
+  window.clearTimeout(clockTimer);
+  clockKey = '';
+  if (turnClock) { turnClock = null; broadcastClock(); updateHud(); }
+}
+
+function onTimeout(seat: number, key: string): void {
+  if (role !== 'host' || !state || key !== clockKey || holdSeats.has(seat)) return;
+  holdSeats.add(seat);
+  holdReason.set(seat, 'timeout');
+  hostSes?.sendHold(holdText());
+  stopClock();
+  refresh();
+  showHostHold();
+}
+
+function giveMoreTime(seat: number): void {
+  holdSeats.delete(seat);
+  holdReason.delete(seat);
+  hostSes?.sendHold(holdSeats.size ? holdText() : null);
+  if (!holdSeats.size && holdModalOpen) { holdModalOpen = false; hideModal(); }
+  clockKey = '';
+  syncClock();
+  refresh();
+  next();
+}
+
+window.setInterval(() => { if (turnClock && state) updateHud(); }, 1000);
 
 function onRemoteAction(seat: number, a: Action): void {
   if (role !== 'host' || !state) return;
@@ -1316,6 +1392,7 @@ async function joinGame(code: string, name: string): Promise<void> {
         refresh();
       },
       onChat: (seat, name, text) => addChat(seat, name, text),
+      onTimer: (seat, ms) => { turnClock = seat === null ? null : { seat, end: Date.now() + ms }; if (state) updateHud(); },
       onClosed: (reason) => {
         const sh = showModal(`<h2>Disconnected</h2><p>${escapeHtml(reason)}</p><div class="foot"><button class="primary" id="dOk">OK</button></div>`);
         sh.querySelector<HTMLElement>('#dOk')!.onclick = () => location.reload();
@@ -1325,6 +1402,7 @@ async function joinGame(code: string, name: string): Promise<void> {
   botToken++;
   clearRummyTimers();
   resetChat();
+  turnClock = null;
   role = 'guest';
 }
 
@@ -1388,6 +1466,8 @@ function endOnline(): void {
   hostSes = null;
   role = 'solo';
   resetChat();
+  stopClock();
+  holdReason.clear();
   state.config.players.forEach((p, i) => { if (i !== 0 && p.kind === 'human') p.kind = 'bot'; });
   holdSeats.clear();
   replacedSeats.clear();

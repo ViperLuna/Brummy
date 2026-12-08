@@ -26,7 +26,7 @@ async function setup() {
   return { host, log, actions, chats };
 }
 
-function guestHooks(name: string, store: { views: unknown[]; lobbies: unknown[]; errors: string[]; holds: (string | null)[]; closed: string[]; chats: string[] }) {
+function guestHooks(name: string, store: { views: unknown[]; lobbies: unknown[]; errors: string[]; holds: (string | null)[]; closed: string[]; chats: string[]; timers: string[] }) {
   void name;
   return {
     onLobby: (l: unknown) => store.lobbies.push(l),
@@ -34,10 +34,11 @@ function guestHooks(name: string, store: { views: unknown[]; lobbies: unknown[];
     onError: (m: string) => store.errors.push(m),
     onHold: (t: string | null) => store.holds.push(t),
     onChat: (_s: number, n: string, t: string) => store.chats.push(`${n}:${t}`),
+    onTimer: (s: number | null, ms: number) => store.timers.push(`${s}:${ms}`),
     onClosed: (r: string) => store.closed.push(r),
   };
 }
-const store = () => ({ views: [] as unknown[], lobbies: [] as unknown[], errors: [] as string[], holds: [] as (string | null)[], closed: [] as string[], chats: [] as string[] });
+const store = () => ({ views: [] as unknown[], lobbies: [] as unknown[], errors: [] as string[], holds: [] as (string | null)[], closed: [] as string[], chats: [] as string[], timers: [] as string[] });
 
 describe('online sessions (same-browser transport)', () => {
   it('lobby, start, actions, chat, drop and rejoin', async () => {
@@ -80,8 +81,10 @@ describe('online sessions (same-browser transport)', () => {
     await wait();
     expect(chats).toEqual(['2:Player:hello there']);
     host.sendChat(2, 'Player', 'hello there');
+    host.sendTimer(1, 90000);
     await wait();
     expect(s1.chats).toEqual(['Player:hello there']);
+    expect(s1.timers).toEqual(['1:90000']);
 
     // someone leaves mid-game: the host hears about it, can hold, and they can come back
     g1.leave();

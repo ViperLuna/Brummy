@@ -26,6 +26,7 @@ export type ToGuest =
   | { t: 'error'; msg: string }
   | { t: 'hold'; text: string | null }
   | { t: 'chat'; seat: number; name: string; text: string }
+  | { t: 'timer'; seat: number | null; ms: number }
   | { t: 'pong' }
   | { t: 'bye'; reason: string };
 
@@ -115,6 +116,11 @@ export class HostSession {
 
   sendHold(text: string | null): void {
     for (const g of this.guests) g.conn?.send({ t: 'hold', text } satisfies ToGuest);
+  }
+
+  /** whose turn clock is running (seat) and how many ms are left; null clears it */
+  sendTimer(seat: number | null, ms: number): void {
+    for (const g of this.guests) g.conn?.send({ t: 'timer', seat, ms } satisfies ToGuest);
   }
 
   sendChat(seat: number, name: string, text: string): void {
@@ -211,6 +217,7 @@ export interface GuestHooks {
   onError(msg: string): void;
   onHold(text: string | null): void;
   onChat(seat: number, name: string, text: string): void;
+  onTimer(seat: number | null, ms: number): void;
   onClosed(reason: string): void;
 }
 
@@ -256,6 +263,7 @@ export class GuestSession {
       case 'error': this.hooks.onError(m.msg); break;
       case 'hold': this.hooks.onHold(m.text); break;
       case 'chat': this.hooks.onChat(m.seat, m.name, m.text); break;
+      case 'timer': this.hooks.onTimer(m.seat, m.ms); break;
       case 'bye': this.finish(m.reason); break;
       default: break;
     }

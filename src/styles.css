@@ -198,3 +198,6 @@ summary { cursor: pointer; color: #cfe9dc; }
 #chatLog .empty { opacity: .55; }
 #chatForm { display: flex; gap: 6px; padding: 6px; border-top: 1px solid rgba(255,255,255,.12); }
 #chatForm input { flex: 1; min-width: 0; padding: 7px 9px; border-radius: 8px; border: 1px solid rgba(255,255,255,.2); background: rgba(0,0,0,.35); color: #fff; font-size: 14px; }
+
+.chip.timer { background: rgba(0,0,0,.35); }
+.chip.timer.low { background: #8a1f3d; color: #fff; animation: rpulse .9s infinite; }
