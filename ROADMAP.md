@@ -26,6 +26,14 @@ Engine is pure and JSON-serializable (`src/engine`), UI is in `src/ui`. Tests: `
 ## Done
 Rules engine, 3-level bots, animated table, settings, rules page, autosave/export/import, Rummy calls, mobile pan/pinch/zoom + tap-to-focus + shrink button, hand pinned at bottom, drag-to-rearrange hand, **Watch mode** (all-bot games, pause, show hands, click-to-continue), **animated deal** (deck sits at the dealer's seat; each player's face-up card lands, short pause, then their cards; dealer's last card flips to reveal the wild; then the draw pile slides to its spot and the top card is drawn and turned up as the discard; skippable via button or Esc/Space/Enter).
 
+## Multiplayer design (agreed with Viper)
+- **Room codes + lobby.** Host creates a room (short code), friends join by code + name and sit in a lobby until the host presses Start. Empty seats can be filled with bots. Free public PeerJS broker for the handshake (some strict networks may need a relay; manual-code fallback maybe later).
+- **Host-authoritative.** The host's browser runs the engine (bots, timers, Rummy races, last-call). Guests send actions, host sends back results.
+- **Private views from day one.** Each guest only receives game info + their own hand. Hidden cards (other hands, draw pile) are replaced with opaque aliases; the host never sends the real ids. Sorting stays local.
+- **Disconnects.** A popup tells everyone "<name> disconnected" and the host chooses: replace with a bot or wait for rejoin (rejoin reclaims the seat). If the host drops, the game ends/pauses for everyone (host migration is not feasible with a host-authoritative design; the host's saved game can be resumed from its autosave).
+- **Testing.** Transport is an interface: PeerJS for real play, BroadcastChannel for same-browser tabs (testable here). The public PeerJS handshake can only be verified by Viper on real devices.
+- **Build order:** (1) pure per-seat view redaction + tests, (2) renderer keyed by stable card keys so cards keep animating when they flip between hidden/known, (3) transport + host/guest controller, (4) lobby UI, (5) disconnect popups, (6) polish/testing.
+
 ## Wanted next
 1. **Online multiplayer via WebRTC** (high priority to Viper). Host-authoritative; clients send actions, host runs `applyAction`. Sorting stays local.
 2. **Global save area** for "Many Points" sessions.
