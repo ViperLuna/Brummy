@@ -13,6 +13,8 @@ import { hostEndpoint, normalizeCode } from '../net/transport';
 import type { TransportKind } from '../net/transport';
 import { makePerm, viewFor } from '../net/view';
 import type { PlayerView } from '../net/view';
+import { makeSaveFile, normalizeState, parseSaveFile, seatPlayers } from '../saves';
+import type { SaveFile } from '../saves';
 import { RULES_HTML } from './rules';
 import { Scene, escapeHtml } from './render';
 import type { UIState } from './render';
@@ -131,11 +133,7 @@ function loadSave(): GameState | null {
     if (!raw) return null;
     const s = JSON.parse(raw) as GameState;
     if (!(s && s.version === 1 && s.config && Array.isArray(s.hands))) return null;
-    s.pickedTop ??= null; // saves from before these fields existed
-    s.discardInfo ??= {};
-    s.discardCount ??= 0;
-    s.rummyOpen ??= [];
-    s.lastCall ??= null;
+    normalizeState(s); // saves from before some fields existed
     return s;
   } catch { return null; }
 }
@@ -969,12 +967,9 @@ function showMenu(): void {
   sh.querySelector<HTMLElement>('#mRules')!.onclick = () => showRules();
   sh.querySelector<HTMLElement>('#mExport')!.onclick = () => {
     if (!state) return;
-    const blob = new Blob([JSON.stringify(state)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `beast-rummy-save-round${state.round}.json`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    if (role === 'guest') { toast("Only the host can export an online game.", true); return; }
+    const sf = role === 'host' ? makeSaveFile('online', state, onlineMeta()) : makeSaveFile('solo', state);
+    downloadJson(sf, `beast-rummy-${sf.kind}-round${state.round}.json`);
   };
   const file = sh.querySelector<HTMLInputElement>('#mFile')!;
   const mImport = sh.querySelector<HTMLElement>('#mImport');
@@ -982,20 +977,22 @@ function showMenu(): void {
   file.onchange = async () => {
     const f = file.files?.[0];
     if (!f) return;
-    try {
-      const s = JSON.parse(await f.text()) as GameState;
-      if (s.version !== 1 || !s.config || !Array.isArray(s.hands)) throw new Error('bad file');
-      s.pickedTop ??= null;
-      s.discardInfo ??= {};
-      s.discardCount ??= 0;
-      s.rummyOpen ??= [];
-      s.lastCall ??= null;
-      state = s;
-      save();
-      resume(s);
-      toast('Save loaded.');
-    } catch { toast("That doesn't look like a Beast Rummy save file.", true); }
+    const res = parseSaveFile(await f.text(), 'solo');
+    if (!res.ok) { toast(res.error, true); return; }
+    state = res.file.state;
+    save();
+    resume(res.file.state);
+    toast('Save loaded.');
   };
+}
+
+function downloadJson(data: unknown, filename: string): void {
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(a.href);
 }
 
 function showRules(): void {
@@ -1202,6 +1199,14 @@ function showHostForm(error = ''): void {
   };
 }
 
+/** names and seats of the people in the online game that's running, for saving */
+function onlineMeta() {
+  const h = hostSes;
+  return { hostName: h?.hostName ?? 'Host', timer: lobbySettings.timer, guests: (h?.guests ?? []).map((g) => ({ name: g.name, seat: g.seat })) };
+}
+/** an online save the host chose to continue instead of starting fresh */
+let loadedSave: SaveFile | null = null;
+
 const lobbySettings = { seats: 0, level: 'normal', goal: 500, timer: Number(new URLSearchParams(location.search).get('timer')) || 90 };
 
 function renderHostLobby(): void {
@@ -1209,6 +1214,7 @@ function renderHostLobby(): void {
   if (!h || h.started) return;
   const humans = 1 + h.guests.length;
   const seats = Math.min(6, Math.max(lobbySettings.seats || 3, humans, 2));
+  const lastOnline = loadHostSave();
   const rows = [`<li><b>${escapeHtml(h.hostName)}</b> <span class="sub">(host)</span></li>`]
     .concat(h.guests.map((g) => `<li>${escapeHtml(g.name)}${g.connected ? '' : ' <span class="sub">(reconnecting…)</span>'}</li>`))
     .join('');
@@ -1216,21 +1222,42 @@ function renderHostLobby(): void {
     <div class="roomcode" id="oCode">${h.code}</div>
     <p class="sub" style="text-align:center">Friends choose “Join a game” and type this code.<br>Keep this screen open and in front — phones pause pages in the background.</p>
     <ul class="plist">${rows}</ul>
-    <div class="row"><label>Table size</label><select id="oSeats">${[2, 3, 4, 5, 6].map((n) => `<option value="${n}" ${n === seats ? 'selected' : ''} ${n < humans ? 'disabled' : ''}>${n} players</option>`).join('')}</select></div>
-    <div class="row"><label>Bots fill empty seats</label><select id="oLevel">${['easy', 'normal', 'hard', 'mixed'].map((l) => `<option value="${l}" ${l === lobbySettings.level ? 'selected' : ''}>${l[0].toUpperCase() + l.slice(1)}</option>`).join('')}</select></div>
-    <div class="row"><label>Goal points <span class="sub">(0 = endless)</span></label><input id="oGoal" type="number" min="0" step="50" value="${lobbySettings.goal}" style="width:90px"></div>
+    ${loadedSave
+      ? `<p class="loadedbox">Continuing a saved game: round ${loadedSave.state.round}, ${loadedSave.state.config.players.length} seats. Players take their old seats by name; open seats go to bots. <button id="oUnload" class="ghostbtn">Start fresh instead</button></p>`
+      : `<div class="row"><label>Saved game</label><span><button id="oLoad">Load a file…</button>${lastOnline ? ' <button id="oLast">Continue my last game</button>' : ''}</span></div>`}
+    <input type="file" id="oFile" accept="application/json,.json" hidden>
+    <div class="row" ${loadedSave ? 'hidden' : ''}><label>Table size</label><select id="oSeats">${[2, 3, 4, 5, 6].map((n) => `<option value="${n}" ${n === seats ? 'selected' : ''} ${n < humans ? 'disabled' : ''}>${n} players</option>`).join('')}</select></div>
+    <div class="row" ${loadedSave ? 'hidden' : ''}><label>Bots fill empty seats</label><select id="oLevel">${['easy', 'normal', 'hard', 'mixed'].map((l) => `<option value="${l}" ${l === lobbySettings.level ? 'selected' : ''}>${l[0].toUpperCase() + l.slice(1)}</option>`).join('')}</select></div>
+    <div class="row" ${loadedSave ? 'hidden' : ''}><label>Goal points <span class="sub">(0 = endless)</span></label><input id="oGoal" type="number" min="0" step="50" value="${lobbySettings.goal}" style="width:90px"></div>
     <div class="row"><label>Turn timer <span class="sub">(guests)</span></label><select id="oTimer">${[[0, 'Off'], [30, '30 seconds'], [60, '60 seconds'], [90, '90 seconds'], [120, '2 minutes'], [180, '3 minutes']].map(([n, l]) => `<option value="${n}" ${n === lobbySettings.timer ? 'selected' : ''}>${l}</option>`).join('')}${[0, 30, 60, 90, 120, 180].includes(lobbySettings.timer) ? '' : `<option value="${lobbySettings.timer}" selected>${lobbySettings.timer} seconds</option>`}</select></div>
     <div class="foot"><button id="oClose" class="ghostbtn">Close room</button><button id="oStart" class="primary" ${h.guests.length ? '' : 'disabled'}>${h.guests.length ? 'Start game' : 'Waiting for friends…'}</button></div>`);
   const sync = () => {
+    if (loadedSave) { lobbySettings.timer = Number(sh.querySelector<HTMLSelectElement>('#oTimer')!.value) || 0; return; }
     lobbySettings.seats = Number(sh.querySelector<HTMLSelectElement>('#oSeats')!.value);
     lobbySettings.level = sh.querySelector<HTMLSelectElement>('#oLevel')!.value;
     lobbySettings.goal = Math.max(0, Number(sh.querySelector<HTMLInputElement>('#oGoal')!.value) || 0);
     lobbySettings.timer = Number(sh.querySelector<HTMLSelectElement>('#oTimer')!.value) || 0;
   };
-  for (const id of ['#oSeats', '#oLevel', '#oGoal', '#oTimer']) sh.querySelector<HTMLElement>(id)!.onchange = sync;
-  sh.querySelector<HTMLElement>('#oClose')!.onclick = () => { h.close(); hostSes = null; showOnline(); };
+  for (const id of ['#oSeats', '#oLevel', '#oGoal', '#oTimer']) { const el = sh.querySelector<HTMLElement>(id); if (el) el.onchange = sync; }
+  sh.querySelector<HTMLElement>('#oClose')!.onclick = () => { h.close(); hostSes = null; loadedSave = null; showOnline(); };
+  const adopt = (sf: SaveFile) => { loadedSave = sf; lobbySettings.timer = sf.online?.timer ?? lobbySettings.timer; renderHostLobby(); };
+  sh.querySelector<HTMLElement>('#oUnload')?.addEventListener('click', () => { loadedSave = null; renderHostLobby(); });
+  const oFile = sh.querySelector<HTMLInputElement>('#oFile')!;
+  sh.querySelector<HTMLElement>('#oLoad')?.addEventListener('click', () => oFile.click());
+  oFile.onchange = async () => {
+    const f = oFile.files?.[0];
+    if (!f) return;
+    const res = parseSaveFile(await f.text(), 'online');
+    if (!res.ok) { toast(res.error, true); return; }
+    adopt(res.file);
+  };
+  sh.querySelector<HTMLElement>('#oLast')?.addEventListener('click', () => {
+    if (!lastOnline) return;
+    adopt(makeSaveFile('online', normalizeState(lastOnline.state), { hostName: lastOnline.hostName, timer: lastOnline.timer, guests: lastOnline.guests.map((g) => ({ name: g.name, seat: g.seat })) }));
+  });
   sh.querySelector<HTMLElement>('#oStart')!.onclick = () => {
     sync();
+    if (loadedSave) { startOnlineGame(null, loadedSave); return; }
     startOnlineGame(buildOnlineConfig(h, Math.min(6, Math.max(lobbySettings.seats, humans, 2))));
   };
 }
@@ -1249,15 +1276,22 @@ function buildOnlineConfig(h: HostSession, seats: number): Config {
   return cfg;
 }
 
-function startOnlineGame(cfg: Config): void {
+function startOnlineGame(cfg: Config | null, loaded?: SaveFile): void {
   const h = hostSes;
   if (!h) return;
+  let seated: { state: GameState; seats: number[] } | null = null;
+  if (loaded) {
+    const r = seatPlayers(loaded, h.hostName, h.guests.map((g) => g.name));
+    if (!r.ok) { toast(r.error, true); return; }
+    seated = r;
+  }
   h.start();
+  if (seated) h.guests.forEach((g, i) => { g.seat = seated!.seats[i]; });
   role = 'host';
   hideModal();
   botToken++;
   clearRummyTimers();
-  state = newGame(cfg, (Date.now() ^ (Math.random() * 0x7fffffff)) | 0);
+  state = seated ? seated.state : newGame(cfg!, (Date.now() ^ (Math.random() * 0x7fffffff)) | 0);
   ui.human = 0;
   ui.spectate = false;
   ui.showHands = false;
@@ -1270,6 +1304,18 @@ function startOnlineGame(cfg: Config): void {
   turnClock = null;
   clockKey = '';
   resetChat();
+  if (seated) {
+    // a loaded game picks up where it was saved: no deal, same hands
+    loadedSave = null;
+    h.perm = makePerm(52 * state.decksUsed);
+    ui.dealing = false;
+    ui.reveal = new Set();
+    resetOrder(true);
+    save();
+    refresh();
+    next();
+    return;
+  }
   save({ deal: true });
   void playDeal();
 }
@@ -1424,9 +1470,9 @@ function showResumeHost(hs: HostSave): void {
   const sh = showModal(`<h2>Resume your online game?</h2>
     <p>You were hosting room <b>${escapeHtml(hs.code)}</b> (round ${hs.state.round}) with ${escapeHtml(names)}.</p>
     <p class="sub">Friends who still have the game open will drop back into their seats on their own.</p>
-    <div class="foot"><button id="rhNo" class="ghostbtn">Not now</button><button id="rhGo" class="primary">Resume game</button></div>`);
+    <div class="foot"><button id="rhDel" class="ghostbtn">Discard it</button><button id="rhNo" class="ghostbtn">Not now</button><button id="rhGo" class="primary">Resume game</button></div>`);
+  sh.querySelector<HTMLElement>('#rhDel')!.onclick = () => { forgetHostSave(); const sv = loadSave(); if (sv) { resume(sv); showMenu(); } else showSettings(); };
   sh.querySelector<HTMLElement>('#rhNo')!.onclick = () => {
-    forgetHostSave();
     const saved = loadSave();
     if (saved) { resume(saved); showMenu(); } else showSettings();
   };

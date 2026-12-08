@@ -204,3 +204,5 @@ summary { cursor: pointer; color: #cfe9dc; }
 .chip.room { background: rgba(244,197,66,.18); color: #f4c542; font-weight: 700; letter-spacing: .08em; }
 .chip.timer { background: rgba(0,0,0,.35); }
 .chip.timer.low { background: #8a1f3d; color: #fff; animation: rpulse .9s infinite; }
+
+.loadedbox { background: rgba(244,197,66,.1); border: 1px solid rgba(244,197,66,.35); border-radius: 10px; padding: 8px 10px; font-size: 13px; color: #e8dca6; margin: 8px 0; }
