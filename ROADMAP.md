@@ -78,3 +78,4 @@ Rules engine, 3-level bots, animated table, settings, rules page, autosave/expor
 - Out Cold: engine sets `outCold` in `endRound` (winner had 0 cards on table at turn start via `turnTableStart`, and went out that turn). Wired `cold_you` / `cold_opponent` / `cold_spectator`; these replace the normal go-out lines.
 - Wired: `float_you` / `float_opponent` / `float_spectator` when a player starts floating (detected in `narrateFloating`, first look at a round is silent baseline so refresh/resume doesn't re-announce).
 - Wired: `gameover_you` / `gameover_opponent` / `gameover_spectator` when `gameWinner` is set; they replace all other round-end lines (cold, opponent_out, round_over, standings) on the final round.
+- Rule decision: melds are NEVER merged, even when two runs sit end to end. Separate melds let a wild stand for a value already played elsewhere (e.g. a wild as a 4 in a run while a set of 4s exists). Don't propose merging again.
