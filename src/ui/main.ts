@@ -376,12 +376,18 @@ async function playDeal(): Promise<void> {
 }
 
 // ---------------------------------------------------------------- turn driver
+let lastTurnSig = '';
 function next(): void {
   if (!state) return;
   if (state.lastCall) return; // the last-call timer decides what happens next
   if (state.phase === 'roundOver') {
     window.setTimeout(() => { if (state && state.phase === 'roundOver' && !roundModalDismissed && modal.hidden) showRoundSummary(); }, 1200 * speedMul());
     return;
+  }
+  // narrate "It's your turn." once per turn, for the player at this device only
+  if (!ui.spectate && !ui.dealing && state.turn === ui.human && state.turnPhase === 'start') {
+    const sig = `${state.round}:${state.turn}:${state.discardCount}`;
+    if (sig !== lastTurnSig) { lastTurnSig = sig; play('your_turn'); }
   }
   if (role === 'guest') return; // the host drives bots and timers
   if (isBotSeat(state.turn)) void botLoop(++botToken);

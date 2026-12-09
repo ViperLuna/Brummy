@@ -15,6 +15,7 @@ const RANK_NAMES = ['ace', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'jack',
 const FILES: Record<string, string> = {};
 for (const r of RANK_NAMES) FILES[`wild_${r}`] = `audio/narration/wild_${r}.mp3`;
 
+FILES.your_turn = 'audio/narration/your_turn.mp3';
 FILES.rummy_called = 'audio/narration/rummy_called.mp3';
 
 /** Narration for "<rank>s are wild" (rank 1..13). */
