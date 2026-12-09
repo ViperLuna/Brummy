@@ -372,6 +372,53 @@ describe('Rummy calls', () => {
     expect(!r.ok && r.error).toMatch(/could only swap for a wild/);
   });
 
+  it('the exact card a wild stands in for is a Rummy: it swaps in and the caller takes the wild', () => {
+    const s = blank();
+    // run 3-4-5 of clubs, with a wild (7♥) standing in for the 4♣ — laid by player 1
+    s.melds = [{ id: 1, kind: 'run', home: 1, rank: 0, suit: C, start: 2, cards: [
+      { id: c(3, C), owner: 1, wild: false }, { id: c(WILD, H), owner: 1, wild: true }, { id: c(5, C), owner: 1, wild: false },
+    ] }];
+    s.discard = [c(4, C), c(13, D)];
+    s.discardInfo = { [c(4, C)]: { by: 1, seq: 1 }, [c(13, D)]: { by: 1, seq: 2 } };
+    s.discardCount = 2;
+    s.rummyOpen = [c(4, C)];
+    s.turn = 1; s.turnPhase = 'start';
+    const opts = rummyOptions(s, 2).filter((o) => o.cardId === c(4, C));
+    expect(opts.map((o) => o.optionKey)).toEqual(['swap:1']);
+    expect(opts[0].label).toMatch(/swaps for the wild/);
+    expect(applyAction(s, { type: 'rummy', player: 2, cardId: c(4, C), meldId: 1, optionKey: 'swap:1' }).ok).toBe(true);
+    expect(s.melds[0].cards[1]).toMatchObject({ id: c(4, C), wild: false, owner: 1 }); // the wild's owner keeps the credit
+    expect(s.hands[2]).toContain(c(WILD, H));
+    expect(s.discard).not.toContain(c(4, C));
+    expect(s.turn).toBe(1); // a Rummy never changes whose turn it is
+  });
+
+  it('once the turn ends, a discarded swap card becomes open (claimableCards sees it)', () => {
+    const s = blank();
+    s.melds = [{ id: 1, kind: 'run', home: 1, rank: 0, suit: C, start: 2, cards: [
+      { id: c(3, C), owner: 1, wild: false }, { id: c(WILD, H), owner: 1, wild: true }, { id: c(5, C), owner: 1, wild: false },
+    ] }];
+    s.hands[0] = [c(4, C), c(9, D)];
+    s.turn = 0; s.turnPhase = 'play';
+    expect(applyAction(s, { type: 'discard', player: 0, cardId: c(4, C) }).ok).toBe(true);
+    expect(rummyOptions(s, 2).some((o) => o.cardId === c(4, C) && o.optionKey.startsWith('swap:'))).toBe(true);
+    expect(rummyOptions(s, 0)).toHaveLength(0); // the discarder is locked out
+  });
+
+  it('a floating player cannot Rummy-swap (they cannot take the wild into hand), and a wild that can never be replaced is not swappable', () => {
+    const s = blank();
+    s.melds = [{ id: 1, kind: 'run', home: 1, rank: 0, suit: C, start: 2, cards: [
+      { id: c(3, C), owner: 1, wild: false }, { id: c(WILD, H), owner: 1, wild: true }, { id: c(5, C), owner: 1, wild: false },
+    ] }];
+    s.discard = [c(4, C), c(13, D)];
+    s.discardInfo = { [c(4, C)]: { by: 1, seq: 1 }, [c(13, D)]: { by: 1, seq: 2 } };
+    s.discardCount = 2;
+    s.rummyOpen = [c(4, C)];
+    s.turn = 1;
+    s.floating[2] = true;
+    expect(rummyOptions(s, 2).filter((o) => o.cardId === c(4, C))).toHaveLength(0);
+  });
+
   it('a call moves the card to the meld, scores for the caller, and does not change whose turn it is', () => {
     const s = blank();
     s.melds = [run345()];

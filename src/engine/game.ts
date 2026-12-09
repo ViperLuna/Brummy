@@ -338,7 +338,8 @@ function meldTitle(m: Meld): string {
 /** Fan cards that could be played onto at least one meld on the table right now. */
 export function claimableCards(s: GameState): number[] {
   // A discarded wild is always callable, even with nothing on the table.
-  return s.discard.filter((cardId) => isWildCard(cardId, s.wildRank) || s.melds.some((m) => layoffOptions(m, [cardId], s.wildRank, s.config).length > 0));
+  return s.discard.filter((cardId) => isWildCard(cardId, s.wildRank)
+    || s.melds.some((m) => layoffOptions(m, [cardId], s.wildRank, s.config).length > 0 || m.cards.some((_, slot) => canSwap(m, slot, cardId, s.wildRank))));
 }
 
 /** Who made the most recent discard of the round; they can't call Rummy until someone else discards. */
@@ -364,6 +365,17 @@ export function rummyOptions(s: GameState, player: number): RummyOption[] {
       for (const o of layoffOptions(m, [cardId], s.wildRank, s.config)) {
         const side = m.kind === 'set' ? '' : o.front.length ? ' (front)' : ' (end)';
         out.push({ cardId, meldId: m.id, optionKey: o.key, label: `${cardName(cardId)} on ${meldTitle(m)}${side}` });
+      }
+    }
+    // The exact card a wild is standing in for is a Rummy too: it swaps in and the caller takes the wild.
+    if (!s.floating[player]) {
+      for (const m of s.melds) {
+        if ((s.turnTouched ?? []).includes(m.id)) continue;
+        const ml = s.makerLock;
+        if (ml && ml.player === player && ml.seq === s.discardCount && ml.melds.includes(m.id)) continue;
+        m.cards.forEach((_, slot) => {
+          if (canSwap(m, slot, cardId, s.wildRank)) out.push({ cardId, meldId: m.id, optionKey: `swap:${slot}`, label: `${cardName(cardId)} swaps for the wild in ${meldTitle(m)}` });
+        });
       }
     }
     // A wild must be played on a play if any will take it; otherwise the caller keeps it in hand.
@@ -392,6 +404,17 @@ function callRummy(s: GameState, a: Extract<Action, { type: 'rummy' }>): Result 
   const o = a.optionKey ? opts.find((x) => x.optionKey === a.optionKey) : opts.length === 1 ? opts[0] : undefined;
   if (!o) return err('Front or back of the run? Pick an option.');
   const m = s.melds.find((x) => x.id === a.meldId)!;
+  if (o.optionKey.startsWith('swap:')) {
+    const slot = Number(o.optionKey.slice(5));
+    const old = m.cards[slot];
+    m.cards[slot] = { id: a.cardId, owner: old.owner, wild: false }; // like any swap, the wild's owner keeps the credit
+    s.discard.splice(s.discard.indexOf(a.cardId), 1);
+    s.hands[a.player].push(old.id);
+    s.last = { type: 'rummy', player: a.player, cardIds: [a.cardId, old.id], meldId: m.id };
+    s.log.push(`${nm(s, a.player)} called Rummy on the ${cardName(a.cardId)} and swapped it for the wild.`);
+    settleLastCall(s, a.cardId);
+    return OK;
+  }
   const lay = layoffOptions(m, [a.cardId], s.wildRank, s.config).find((x) => x.key === o.optionKey)!;
   const mk = (id: number) => ({ id, owner: a.player, wild: isWildCard(id, s.wildRank) });
   if (m.kind === 'run') {

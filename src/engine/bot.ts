@@ -1,6 +1,6 @@
 import { cardPoints, cardRank, cardSuit, cyc, isWildCard, nextRandom } from './cards';
 import { applyAction, canTakeDiscard, rummyOptions, swapOptions } from './game';
-import { layoffOptions } from './melds';
+import { canSwap, layoffOptions } from './melds';
 import { enumeratePlays } from './plays';
 import type { Action, GameState, Level } from './types';
 
@@ -52,7 +52,7 @@ function synergy(s: GameState, p: number, id: number): number {
  * discard fan (0 if it can't be laid on any play right now).
  */
 function rummyRisk(s: GameState, id: number): number {
-  const fits = s.melds.some((m) => layoffOptions(m, [id], s.wildRank, s.config).length > 0);
+  const fits = s.melds.some((m) => layoffOptions(m, [id], s.wildRank, s.config).length > 0 || m.cards.some((_, slot) => canSwap(m, slot, id, s.wildRank)));
   return fits ? cardPoints(id, s.wildRank, s.config.points) : 0;
 }
 
