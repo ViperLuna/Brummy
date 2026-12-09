@@ -378,10 +378,20 @@ async function playDeal(): Promise<void> {
 // ---------------------------------------------------------------- turn driver
 let lastTurnSig = '';
 let lastOutRound = -1;
+let floatSeen: { round: number; floating: boolean[] } | null = null;
+/** narrate a player who has just started floating (laid down their whole hand); the first look at a round is only a baseline */
+function narrateFloating(s: GameState): void {
+  const prev = floatSeen && floatSeen.round === s.round ? floatSeen.floating : null;
+  floatSeen = { round: s.round, floating: [...s.floating] };
+  if (!prev) return;
+  const p = s.floating.findIndex((f, i) => f && !prev[i]);
+  if (p >= 0) play(ui.spectate ? 'float_spectator' : p === ui.human ? 'float_you' : 'float_opponent');
+}
 /** going out while trailing the leader by up to this many points = "catching up"; more = "keep pushing" */
 const CATCH_UP_GAP = 200;
 function next(): void {
   if (!state) return;
+  narrateFloating(state);
   if (state.lastCall) return; // the last-call timer decides what happens next
   if (state.phase === 'roundOver') {
     if (state.winner !== null && lastOutRound !== state.round) {

@@ -20,6 +20,7 @@ FILES.opponent_out = 'audio/narration/opponent_out.mp3';
 FILES.round_over = 'audio/narration/round_over.mp3';
 for (const k of ['out_tied', 'out_leading', 'out_catching_up', 'out_behind']) FILES[k] = `audio/narration/${k}.mp3`;
 for (const k of ['cold_you', 'cold_opponent', 'cold_spectator']) FILES[k] = `audio/narration/${k}.mp3`;
+for (const k of ['float_you', 'float_opponent', 'float_spectator']) FILES[k] = `audio/narration/${k}.mp3`;
 FILES.rummy_called = 'audio/narration/rummy_called.mp3';
 
 /** Narration for "<rank>s are wild" (rank 1..13). */

@@ -76,3 +76,4 @@ Rules engine, 3-level bots, animated table, settings, rules page, autosave/expor
 - Wired: `round_over` (spectators, when anyone goes out; replaces `opponent_out` for spectators).
 - Wired: `out_leading` / `out_tied` / `out_catching_up` (≤200 behind, `CATCH_UP_GAP` in main.ts) / `out_behind` — played locally when YOU go out (not on the game-ending round), from post-round `totals`.
 - Out Cold: engine sets `outCold` in `endRound` (winner had 0 cards on table at turn start via `turnTableStart`, and went out that turn). Wired `cold_you` / `cold_opponent` / `cold_spectator`; these replace the normal go-out lines.
+- Wired: `float_you` / `float_opponent` / `float_spectator` when a player starts floating (detected in `narrateFloating`, first look at a round is silent baseline so refresh/resume doesn't re-announce).
