@@ -32,6 +32,8 @@ export function newGame(config: Config, seed: number = Date.now()): GameState {
     floating: config.players.map(() => false),
     lastCall: null,
     winner: null,
+    turnTableStart: 0,
+    outCold: false,
     roundRows: [],
     gameWinner: null,
     last: null,
@@ -60,6 +62,8 @@ export function startRound(s: GameState, first = false): void {
   s.melds = [];
   s.turnTouched = [];
   s.makerLock = null;
+  s.turnTableStart = 0;
+  s.outCold = false;
   s.nextMeldId = 1;
   s.firstCards = [];
   s.dealOrder = [];
@@ -113,6 +117,12 @@ function reshuffleIfNeeded(s: GameState): void {
   s.log.push('The draw pile ran out — discards reshuffled.');
 }
 
+function tableCount(s: GameState, p: number): number {
+  let n = 0;
+  for (const m of s.melds) for (const c of m.cards) if (c.owner === p) n++;
+  return n;
+}
+
 function nextTurn(s: GameState): void {
   // A Rummy only opens once the player who made it possible has finished their turn.
   s.rummyOpen = claimableCards(s);
@@ -120,6 +130,7 @@ function nextTurn(s: GameState): void {
   s.makerLock = { player: s.turn, melds: [...(s.turnTouched ?? [])], seq: s.discardCount };
   s.turnTouched = [];
   s.turn = (s.turn + 1) % s.config.players.length;
+  s.turnTableStart = tableCount(s, s.turn);
   s.turnPhase = 'start';
   s.takenCount = 0;
   s.mustPlay = null;
@@ -147,6 +158,8 @@ export function scoreRound(s: GameState): RoundRow[] {
 
 function endRound(s: GameState, winner: number): void {
   s.winner = winner;
+  // "out cold": nothing of theirs on the table when the turn began, yet they went out this turn
+  s.outCold = winner === s.turn && s.turnTableStart === 0 && tableCount(s, winner) > 0;
   s.roundRows = scoreRound(s);
   s.roundRows.forEach((r) => (s.totals[r.player] = r.total));
   s.phase = 'roundOver';

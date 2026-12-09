@@ -110,6 +110,10 @@ export interface GameState {
   turnTouched: number[];
   /** the player who just finished a turn can't call Rummy onto the plays they made until another player discards */
   makerLock: { player: number; melds: number[]; seq: number } | null;
+  /** how many cards the player to move had on the table when their turn began (for "out cold") */
+  turnTableStart: number;
+  /** the round was won by someone who went from nothing on the table to out in a single turn */
+  outCold: boolean;
 }
 
 export type Action =

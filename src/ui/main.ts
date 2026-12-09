@@ -386,7 +386,8 @@ function next(): void {
   if (state.phase === 'roundOver') {
     if (state.winner !== null && lastOutRound !== state.round) {
       lastOutRound = state.round;
-      if (ui.spectate) play('round_over');
+      if (state.outCold) play(ui.spectate ? 'cold_spectator' : state.winner === ui.human ? 'cold_you' : 'cold_opponent');
+      else if (ui.spectate) play('round_over');
       else if (state.winner !== ui.human) play('opponent_out');
       else if (state.gameWinner === null) {
         // you went out: the round's scores are already in `totals`, so compare where you stand now

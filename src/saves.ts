@@ -30,6 +30,8 @@ export function normalizeState(s: GameState): GameState {
   s.rummyOpen ??= [];
   s.turnTouched ??= [];
   s.makerLock ??= null;
+  s.turnTableStart ??= 0;
+  s.outCold ??= false;
   s.lastCall ??= null;
   return s;
 }

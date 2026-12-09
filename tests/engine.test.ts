@@ -225,6 +225,43 @@ describe('turn flow', () => {
     expect(applyAction(s, { type: 'discard', player: 0, cardId: c(2, S) }).ok).toBe(true);
     expect(s.turn).toBe(1);
   });
+  it('out cold: going from nothing on the table to out in a single turn', () => {
+    const s = blank();
+    s.hands[0] = [c(5, S), c(5, H), c(5, D), c(9, H)];
+    s.hands[1] = [c(9, S), c(10, S)];
+    s.hands[2] = [c(2, S), c(2, H)];
+    s.draw = [c(5, C)];
+    applyAction(s, { type: 'draw', player: 0 });
+    expect(applyAction(s, { type: 'meld', player: 0, cardIds: [c(5, S), c(5, H), c(5, D), c(5, C)] }).ok).toBe(true);
+    expect(applyAction(s, { type: 'discard', player: 0, cardId: c(9, H) }).ok).toBe(true);
+    expect(s.phase).toBe('roundOver');
+    expect(s.outCold).toBe(true);
+  });
+
+  it('not out cold when the winner already had plays on the table from an earlier turn', () => {
+    const s = blank();
+    s.hands[0] = [c(5, S), c(5, H), c(5, D), c(9, H), c(9, D), c(9, C), c(10, S)];
+    s.hands[1] = [c(2, D), c(10, D), c(3, D)];
+    s.hands[2] = [c(2, S), c(2, H), c(3, H)];
+    s.draw = [c(12, H), c(11, D), c(4, S), c(9, S), c(4, H), c(4, D), c(5, C)];
+    const go = (p: number, a: object) => expect(applyAction(s, { player: p, ...a } as never).ok).toBe(true);
+    go(0, { type: 'draw' });
+    go(0, { type: 'meld', cardIds: [c(5, S), c(5, H), c(5, D), c(5, C)] });
+    go(0, { type: 'discard', cardId: c(10, S) });
+    for (const p of [1, 2]) { go(p, { type: 'draw' }); go(p, { type: 'discard', cardId: s.hands[p][0] }); }
+    go(0, { type: 'draw' });
+    go(0, { type: 'meld', cardIds: [c(9, H), c(9, D), c(9, C), c(9, S)] });
+    expect(s.floating[0]).toBe(true);
+    for (const p of [1, 2]) { go(p, { type: 'draw' }); go(p, { type: 'discard', cardId: s.hands[p][0] }); }
+    expect(s.turn).toBe(0);
+    expect(s.turnTableStart).toBe(8);
+    go(0, { type: 'draw' });
+    go(0, { type: 'discard', cardId: s.hands[0][0] });
+    expect(s.phase).toBe('roundOver');
+    expect(s.winner).toBe(0);
+    expect(s.outCold).toBe(false);
+  });
+
   it('playing your last card floats; discarding your last card ends the round', () => {
     const s = blank();
     s.hands[0] = [c(5, S), c(5, H), c(5, D)];
