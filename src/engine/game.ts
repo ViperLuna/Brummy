@@ -162,7 +162,10 @@ export function canTakeDiscard(s: GameState, player: number, index: number): Res
   const taken = s.discard.slice(index);
   const hand = [...s.hands[player], ...taken];
   if (!existsPlayWith(s.melds, hand, taken[0], s.wildRank, s.config)) {
-    return err(`You can't take that many — ${cardName(taken[0])} (the bottom card) has no play.`);
+    const swapOnly = s.melds.some((m) => m.cards.some((mc, slot) => mc.wild && canSwap(m, slot, taken[0], s.wildRank)));
+    return err(swapOnly
+      ? `You can't take that many — ${cardName(taken[0])} (the bottom card) could only swap for a wild, and swaps have to happen before you draw.`
+      : `You can't take that many — ${cardName(taken[0])} (the bottom card) has no play.`);
   }
   return OK;
 }

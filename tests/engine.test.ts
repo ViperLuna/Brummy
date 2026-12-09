@@ -357,6 +357,21 @@ describe('Rummy calls', () => {
     expect(s.turnTouched).toEqual([]);
   });
 
+  it('explains why a deep pick is blocked when its bottom card could only swap for a wild', () => {
+    const s = blank();
+    s.wildRank = 2;
+    // a run 3-4-5 of clubs where the 4 is a wild standing in for the 4♣
+    s.melds = [{ id: 3, kind: 'run', home: 1, rank: 0, suit: C, start: 2, cards: [
+      { id: c(3, C), owner: 1, wild: false }, { id: c(2, H), owner: 1, wild: true }, { id: c(5, C), owner: 1, wild: false },
+    ] }];
+    s.discard = [c(4, C), c(9, H), c(12, D)];
+    s.hands[0] = [c(7, S), c(13, S)];
+    s.turn = 0; s.turnPhase = 'start';
+    const r = canTakeDiscard(s, 0, 0);
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.error).toMatch(/could only swap for a wild/);
+  });
+
   it('a call moves the card to the meld, scores for the caller, and does not change whose turn it is', () => {
     const s = blank();
     s.melds = [run345()];
