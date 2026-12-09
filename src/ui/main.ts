@@ -14,6 +14,7 @@ import type { TransportKind } from '../net/transport';
 import { makePerm, viewFor } from '../net/view';
 import type { PlayerView } from '../net/view';
 import { unlockAudio } from '../audio';
+import { play, preload, wildSound, audioPrefs, saveAudioPrefs } from '../sounds';
 import { makeSaveFile, normalizeState, parseSaveFile, seatPlayers } from '../saves';
 import type { SaveFile } from '../saves';
 import { RULES_HTML } from './rules';
@@ -344,6 +345,7 @@ async function playDeal(): Promise<void> {
   }
   if (!skipped) {
     ui.reveal.add(wildCard); // flip the dealer's last card: its rank is wild
+    play(wildSound(s.wildRank), 'voice', true);
     refresh({ holdRest: true, pileAt: s.dealer });
     skipped = await dealWait(1700 * mul);
     if (tok !== botToken) { btnSkip.hidden = true; return; }
@@ -957,11 +959,21 @@ function showMenu(): void {
     </div>
     <div class="row" style="margin-top:14px"><label>Animation speed</label>
       <select id="mSpeed"><option value="fast">Fast</option><option value="normal">Normal</option><option value="slow">Slow</option></select></div>
+    <div class="row"><label>Narrator volume</label><input type="range" id="mVoice" min="0" max="100"></div>
+    <div class="row"><label>Sound effects volume</label><input type="range" id="mSfx" min="0" max="100"></div>
+    <div class="row"><label>Mute all sound</label><input type="checkbox" id="mMute"></div>
     <p class="sub">Your game saves automatically in this browser, including "Many Points" totals. Export a save file to move it to another device.</p>
     <input type="file" id="mFile" accept="application/json,.json" hidden>`);
   const speed = sh.querySelector<HTMLSelectElement>('#mSpeed')!;
   speed.value = prefs.speed;
   speed.onchange = () => { prefs.speed = speed.value as Prefs['speed']; savePrefs(); if (state) refresh(); };
+  const vVoice = sh.querySelector<HTMLInputElement>('#mVoice')!, vSfx = sh.querySelector<HTMLInputElement>('#mSfx')!, vMute = sh.querySelector<HTMLInputElement>('#mMute')!;
+  vVoice.value = String(Math.round(audioPrefs.voice * 100));
+  vSfx.value = String(Math.round(audioPrefs.sfx * 100));
+  vMute.checked = audioPrefs.muted;
+  vVoice.oninput = () => { audioPrefs.voice = +vVoice.value / 100; saveAudioPrefs(); };
+  vSfx.oninput = () => { audioPrefs.sfx = +vSfx.value / 100; saveAudioPrefs(); };
+  vMute.onchange = () => { audioPrefs.muted = vMute.checked; saveAudioPrefs(); };
   sh.querySelector<HTMLElement>('#mResume')?.addEventListener('click', () => { hideModal(); if (state?.phase === 'roundOver' && !roundModalDismissed) showRoundSummary(); });
   sh.querySelector<HTMLElement>('#mContinue')?.addEventListener('click', () => { const s = loadSave(); if (s) resume(s); });
   const mNew = sh.querySelector<HTMLElement>('#mNew');
@@ -1733,7 +1745,7 @@ function endOnline(): void {
     else {
       const go = document.getElementById('splashGo')!;
       if (window.matchMedia('(pointer: fine)').matches) go.textContent = 'Click to play';
-      go.addEventListener('click', () => { unlockAudio(); close(); });
+      go.addEventListener('click', () => { unlockAudio(); preload(); close(); });
     }
   }
 }

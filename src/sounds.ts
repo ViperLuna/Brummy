@@ -1,0 +1,81 @@
+/**
+ * Sound effects + narration. Events map to files under `public/audio/`; adding a sound is one line
+ * in `FILES`. Playback uses the AudioContext the splash button unlocks, so it works on iPhone too.
+ * Missing files and a locked/unavailable audio system are silently ignored.
+ *
+ * Two channels with separate volume: 'voice' (narration, queued so lines never overlap) and 'sfx'.
+ */
+import { audioContext } from './audio';
+
+export type Channel = 'voice' | 'sfx';
+
+const RANK_NAMES = ['ace', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'jack', 'queen', 'king'];
+
+/** sound id -> file path (relative to the page). */
+const FILES: Record<string, string> = {};
+for (const r of RANK_NAMES) FILES[`wild_${r}`] = `audio/narration/wild_${r}.mp3`;
+
+/** Narration for "<rank>s are wild" (rank 1..13). */
+export const wildSound = (rank: number): string => `wild_${RANK_NAMES[rank - 1]}`;
+
+interface AudioPrefs { voice: number; sfx: number; muted: boolean }
+const KEY = 'brummy.audio';
+export const audioPrefs: AudioPrefs = (() => {
+  try { return { voice: 1, sfx: 1, muted: false, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; }
+  catch { return { voice: 1, sfx: 1, muted: false }; }
+})();
+export function saveAudioPrefs(): void {
+  try { localStorage.setItem(KEY, JSON.stringify(audioPrefs)); } catch { /* storage blocked */ }
+}
+
+const buffers = new Map<string, Promise<AudioBuffer | null>>();
+function load(id: string): Promise<AudioBuffer | null> {
+  const ctx = audioContext();
+  const url = FILES[id];
+  if (!ctx || !url) return Promise.resolve(null);
+  let p = buffers.get(id);
+  if (!p) {
+    p = fetch(url)
+      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('missing'))))
+      // callback form: older Safari has no promise-based decodeAudioData
+      .then((data) => new Promise<AudioBuffer | null>((res) => { ctx.decodeAudioData(data, res, () => res(null)); }))
+      .catch(() => null);
+    buffers.set(id, p);
+  }
+  return p;
+}
+
+/** Start fetching sounds ahead of time (call after the splash unlock). */
+export function preload(ids: string[] = Object.keys(FILES)): void { for (const id of ids) void load(id); }
+
+let voiceTail: Promise<void> = Promise.resolve();
+let voiceGen = 0;
+let current: AudioBufferSourceNode | null = null;
+
+function start(buf: AudioBuffer, channel: Channel): Promise<void> {
+  const ctx = audioContext();
+  if (!ctx) return Promise.resolve();
+  const gain = ctx.createGain();
+  gain.gain.value = audioPrefs[channel];
+  gain.connect(ctx.destination);
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  src.connect(gain);
+  if (channel === 'voice') current = src;
+  return new Promise((res) => { src.onended = () => { if (current === src) current = null; res(); }; src.start(0); });
+}
+
+/** Play a sound. Voice lines wait their turn; `interrupt` cuts off whatever narration is playing. */
+export function play(id: string, channel: Channel = 'voice', interrupt = false): void {
+  if (audioPrefs.muted || audioPrefs[channel] <= 0) return;
+  const ctx = audioContext();
+  if (!ctx) return;
+  if (ctx.state === 'suspended') void ctx.resume();
+  if (channel === 'sfx') { void load(id).then((b) => { if (b) void start(b, 'sfx'); }); return; }
+  if (interrupt) { voiceGen++; try { current?.stop(); } catch { /* already ended */ } voiceTail = Promise.resolve(); }
+  const gen = voiceGen;
+  voiceTail = voiceTail.then(async () => {
+    const b = await load(id);
+    if (b && gen === voiceGen && !audioPrefs.muted) await start(b, 'voice');
+  });
+}
