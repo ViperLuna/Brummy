@@ -4,7 +4,7 @@
  * plan has a hard monthly cap and never bills. If usage looks odd, delete the credential in Metered and make a new one.
  */
 const RELAY_USERNAME = '16153580f294186f8e8db06f';
-const RELAY_PASSWORD = '';
+const RELAY_PASSWORD = 'HMmT7AKgCpe3ymtQ';
 
 export const RELAY_SERVERS: RTCIceServer[] = RELAY_PASSWORD
   ? [
