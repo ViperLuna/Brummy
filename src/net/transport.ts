@@ -17,7 +17,7 @@ export interface HostEndpoint {
   close(): void;
 }
 
-import { TURN_CREDENTIALS_URL } from './turnConfig';
+import { RELAY_SERVERS } from './turnConfig';
 
 export type TransportKind = 'peer' | 'local';
 
@@ -49,23 +49,9 @@ const ICE_CONFIG: RTCConfiguration = {
 };
 const log = (...a: unknown[]) => console.info('[brummy-net]', ...a);
 
-let extraServers: RTCIceServer[] | null = null;
-/** The built-in servers plus, when configured, relay servers fetched from the provider. */
+/** Our own relay servers first (they work), then the built-in public ones. */
 async function iceConfig(): Promise<RTCConfiguration> {
-  if (extraServers === null) {
-    extraServers = [];
-    if (TURN_CREDENTIALS_URL) {
-      try {
-        const ctl = new AbortController();
-        const to = window.setTimeout(() => ctl.abort(), 4000);
-        const r = await fetch(TURN_CREDENTIALS_URL, { signal: ctl.signal });
-        window.clearTimeout(to);
-        const j = (await r.json()) as unknown;
-        if (Array.isArray(j)) { extraServers = j as RTCIceServer[]; log('loaded', extraServers.length, 'relay servers'); }
-      } catch (e) { log('could not load relay servers', e); }
-    }
-  }
-  return { iceServers: [...extraServers, ...(ICE_CONFIG.iceServers as RTCIceServer[])] };
+  return { iceServers: [...RELAY_SERVERS, ...(ICE_CONFIG.iceServers as RTCIceServer[])] };
 }
 
 // ---------------------------------------------------------------- PeerJS
