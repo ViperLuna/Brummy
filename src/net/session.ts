@@ -158,9 +158,24 @@ export class HostSession {
 
   private onJoin(conn: Conn, name: string, token: string): void {
     this.pending.delete(conn);
-    const existing = this.guests.find((g) => g.token === token);
+    let existing = this.guests.find((g) => g.token === token);
     if (this.started) {
-      if (!existing) { conn.send({ t: 'bye', reason: 'That game has already started.' } satisfies ToGuest); conn.close(); return; }
+      if (!existing) {
+        // A new tab or browser has no key. Let someone take back a seat that is empty right now by using the same name.
+        const want = cleanName(name, []).toLowerCase();
+        const t = this.now();
+        const byName = this.guests.find((g) => g.name.toLowerCase() === want);
+        if (byName && (!byName.conn || !byName.connected || t - byName.lastSeen > 5000)) {
+          existing = byName;
+          if (existing.conn) { const old = existing.conn; existing.conn = null; old.close(); }
+          existing.token = token;
+        } else {
+          const why = byName
+            ? `${byName.name} still looks connected. Give it a few seconds and try again.`
+            : 'That game has already started. To get back into your seat, join with the same name you played with.';
+          conn.send({ t: 'bye', reason: why } satisfies ToGuest); conn.close(); return;
+        }
+      }
       if (existing.conn && existing.conn !== conn) { const old = existing.conn; existing.conn = null; old.close(); }
       existing.conn = conn;
       existing.connected = true;

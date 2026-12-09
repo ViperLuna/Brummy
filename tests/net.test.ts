@@ -146,4 +146,26 @@ describe('online sessions (same-browser transport)', () => {
     const stranger = store();
     await expect(GuestSession.connect('local', code, 'Zed', 'tok-zed', guestHooks('Zed', stranger))).rejects.toThrow(/already started/);
   });
+
+  it('a guest on a new tab can take back an empty seat by name, but not a connected one or a stranger\'s', async () => {
+    const { host, log } = await setup();
+    const s1 = store();
+    const g1 = await GuestSession.connect('local', host.code, 'Ann', 'tok-ann', guestHooks('Ann', s1));
+    await wait();
+    host.start();
+    // Ann is still connected: a different tab with her name is turned away for now
+    const s2 = store();
+    await expect(GuestSession.connect('local', host.code, 'Ann', 'tok-new', guestHooks('Ann', s2))).rejects.toThrow(/still looks connected/);
+    // a stranger's name is turned away too
+    await expect(GuestSession.connect('local', host.code, 'Zed', 'tok-zed', guestHooks('Zed', store()))).rejects.toThrow(/same name/);
+    // Ann's tab closes; now the same name from a new tab gets her seat back
+    g1.leave();
+    await wait();
+    const s3 = store();
+    const g3 = await GuestSession.connect('local', host.code, 'ann', 'tok-new', guestHooks('Ann', s3));
+    closers.push(() => g3.leave());
+    await wait();
+    expect(log).toContain('rejoin:Ann');
+    expect(host.guestAt(1)?.token).toBe('tok-new');
+  });
 });
