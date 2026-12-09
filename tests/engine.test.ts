@@ -225,6 +225,20 @@ describe('turn flow', () => {
     expect(applyAction(s, { type: 'discard', player: 0, cardId: c(2, S) }).ok).toBe(true);
     expect(s.turn).toBe(1);
   });
+  it('trying to add the exact card a wild stands in for, after drawing, explains swaps are before the draw', () => {
+    const s = blank();
+    s.hands[0] = [c(9, C), c(10, H)];
+    s.melds = [{ id: 1, kind: 'set', home: 1, rank: 9, suit: 0, start: 0, cards: [
+      { id: c(9, S), owner: 1, wild: false }, { id: c(9, H), owner: 1, wild: false },
+      { id: c(9, D), owner: 1, wild: false }, { id: c(WILD, S), owner: 1, wild: true }] }];
+    s.nextMeldId = 2;
+    s.draw = [c(2, C)];
+    applyAction(s, { type: 'draw', player: 0 });
+    const r = applyAction(s, { type: 'layoff', player: 0, meldId: 1, cardIds: [c(9, C)] });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toMatch(/before you draw/);
+  });
+
   it('out cold: going from nothing on the table to out in a single turn', () => {
     const s = blank();
     s.hands[0] = [c(5, S), c(5, H), c(5, D), c(9, H)];

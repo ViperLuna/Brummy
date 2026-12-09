@@ -286,7 +286,13 @@ export function applyAction(s: GameState, a: Action): Result {
         const m = s.melds.find((x) => x.id === a.meldId);
         if (!m) return err('No such play.');
         const opts = layoffOptions(m, ids, s.wildRank, cfg);
-        if (!opts.length) return err("Those cards don't fit there.");
+        if (!opts.length) {
+          // the exact card a wild is standing in for can only be swapped in before you draw
+          if (ids.length === 1 && m.cards.some((_, slot) => canSwap(m, slot, ids[0], s.wildRank))) {
+            return err(`The ${cardName(ids[0])} is the card a wild there is standing in for. You can only swap it in before you draw.`);
+          }
+          return err("Those cards don't fit there.");
+        }
         const o = a.optionKey ? opts.find((x) => x.key === a.optionKey) : opts.length === 1 ? opts[0] : undefined;
         if (!o) return err('Front or back? Pick an option.');
         const mk = (id: number) => ({ id, owner: p, wild: isWildCard(id, s.wildRank) });
