@@ -106,6 +106,8 @@ export interface GameState {
   discardCount: number;
   /** fan cards whose Rummy has opened (set when a turn ends; stays open until the card is gone) */
   rummyOpen: number[];
+  /** plays laid down or added to during the current turn: closed to Rummy calls until that turn ends */
+  turnTouched: number[];
 }
 
 export type Action =

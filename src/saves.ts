@@ -28,6 +28,7 @@ export function normalizeState(s: GameState): GameState {
   s.discardInfo ??= {};
   s.discardCount ??= 0;
   s.rummyOpen ??= [];
+  s.turnTouched ??= [];
   s.lastCall ??= null;
   return s;
 }

@@ -39,6 +39,7 @@ export function newGame(config: Config, seed: number = Date.now()): GameState {
     discardInfo: {},
     discardCount: 0,
     rummyOpen: [],
+    turnTouched: [],
   };
   s.dealer = Math.floor(nextRandom(s) * config.players.length);
   startRound(s, true);
@@ -56,6 +57,7 @@ export function startRound(s: GameState, first = false): void {
   s.discard = [];
   s.hands = s.config.players.map(() => []);
   s.melds = [];
+  s.turnTouched = [];
   s.nextMeldId = 1;
   s.firstCards = [];
   s.dealOrder = [];
@@ -112,6 +114,7 @@ function reshuffleIfNeeded(s: GameState): void {
 function nextTurn(s: GameState): void {
   // A Rummy only opens once the player who made it possible has finished their turn.
   s.rummyOpen = claimableCards(s);
+  s.turnTouched = [];
   s.turn = (s.turn + 1) % s.config.players.length;
   s.turnPhase = 'start';
   s.takenCount = 0;
@@ -195,6 +198,7 @@ export function applyAction(s: GameState, a: Action): Result {
       m.cards[a.slot] = { id: a.cardId, owner: old.owner, wild: false };
       hand.splice(hand.indexOf(a.cardId), 1);
       hand.push(old.id);
+      (s.turnTouched ??= []).push(m.id);
       s.last = { type: 'swap', player: p, cardIds: [a.cardId, old.id], meldId: m.id };
       s.log.push(`${nm(s, p)} swapped ${cardName(a.cardId)} for a wild.`);
       return OK;
@@ -254,6 +258,7 @@ export function applyAction(s: GameState, a: Action): Result {
           cards: o.order.map((id) => ({ id, owner: p, wild: isWildCard(id, s.wildRank) })),
         };
         s.melds.push(meld);
+        (s.turnTouched ??= []).push(meld.id);
         used();
         s.last = { type: 'meld', player: p, cardIds: ids, meldId: meld.id };
         s.log.push(`${nm(s, p)} laid down a ${o.kind}.`);
@@ -272,6 +277,7 @@ export function applyAction(s: GameState, a: Action): Result {
           m.cards.push(...o.back.map(mk));
         }
         used();
+        (s.turnTouched ??= []).push(m.id);
         s.last = { type: 'layoff', player: p, cardIds: ids, meldId: m.id };
         s.log.push(`${nm(s, p)} played onto ${m.home === p ? (isYou(s, p) ? 'your own' : 'their own') : isYou(s, m.home) ? 'your' : nm(s, m.home) + "'s"} ${m.kind}.`);
       }
@@ -296,6 +302,7 @@ export function applyAction(s: GameState, a: Action): Result {
         // A wild is always callable, even as the final discard: give the table a moment to call it.
         if (isWildCard(a.cardId, s.wildRank)) {
           s.rummyOpen = claimableCards(s);
+          s.turnTouched = [];
           if (s.config.players.some((_, q) => q !== p && rummyOptions(s, q).length > 0)) {
             s.lastCall = { player: p, cardId: a.cardId };
             s.log.push(`Last call! ${nm(s, p)} discarded a wild as ${isYou(s, p) ? 'your' : 'their'} last card — anyone can call Rummy on it.`);
@@ -344,6 +351,7 @@ export function rummyOptions(s: GameState, player: number): RummyOption[] {
     const info = s.discardInfo?.[cardId];
     if (info && info.by === player && s.discardCount === info.seq) continue;
     for (const m of s.melds) {
+      if ((s.turnTouched ?? []).includes(m.id)) continue; // laid or added to this turn: opens when that turn ends
       for (const o of layoffOptions(m, [cardId], s.wildRank, s.config)) {
         const side = m.kind === 'set' ? '' : o.front.length ? ' (front)' : ' (end)';
         out.push({ cardId, meldId: m.id, optionKey: o.key, label: `${cardName(cardId)} on ${meldTitle(m)}${side}` });

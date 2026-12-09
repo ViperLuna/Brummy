@@ -333,6 +333,30 @@ describe('Rummy calls', () => {
     expect(rummyOptions(s, 1).map((o) => o.cardId)).toContain(c(6, S)); // and player 1 is free again
   });
 
+  it('a play made this turn is closed to Rummy until that turn ends', () => {
+    const s = blank();
+    // an 8♣ from an earlier discard fits the old set of 8s (so it is open) and would also fit a 9-10-J♣ run laid this turn
+    s.melds = [{ id: 7, kind: 'set', home: 1, rank: 8, suit: -1, start: 0, cards: [c(8, S), c(8, H), c(8, D)].map((id) => ({ id, owner: 1, wild: false })) }];
+    s.nextMeldId = 8;
+    s.discard = [c(8, C), c(4, C)];
+    s.discardInfo = {}; s.discardCount = 0;
+    s.rummyOpen = [c(8, C)];
+    s.hands[0] = [c(9, C), c(10, C), c(11, C), c(2, D)];
+    s.turn = 0; s.turnPhase = 'start';
+    applyAction(s, { type: 'draw', player: 0 });
+    expect(rummyOptions(s, 1).map((o) => o.meldId)).toContain(7); // open onto the old set
+    // player 0 lays a brand-new run this turn
+    const laid = applyAction(s, { type: 'meld', player: 0, cardIds: [c(9, C), c(10, C), c(11, C)] });
+    expect(laid.ok).toBe(true);
+    const newId = s.melds[s.melds.length - 1].id;
+    expect(rummyOptions(s, 1).every((o) => o.meldId !== newId)).toBe(true); // not onto the fresh run
+    expect(rummyOptions(s, 1).map((o) => o.meldId)).toContain(7); // the old set is still fine
+    expect(s.turnTouched).toContain(newId);
+    // once the turn is over, it is open
+    applyAction(s, { type: 'discard', player: 0, cardId: c(2, D) });
+    expect(s.turnTouched).toEqual([]);
+  });
+
   it('a call moves the card to the meld, scores for the caller, and does not change whose turn it is', () => {
     const s = blank();
     s.melds = [run345()];
