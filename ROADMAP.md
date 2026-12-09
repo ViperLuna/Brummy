@@ -72,3 +72,4 @@ Rules engine, 3-level bots, animated table, settings, rules page, autosave/expor
 - Wired: wild-rank narration at the dealer's last-card flip. All 13 wild files received. Owner sends batches of files; rename to the scheme above.
 - Wired: `rummy_called` (any Rummy call: local/bot via doRummy, guest calls on host, and guests watching via log lines).
 - Wired: `your_turn` (once per turn at the local player's seat, in `next()`, deduped by round:turn:discardCount).
+- Wired: `opponent_out` (round ends with someone else out, once per round, in `next()` roundOver branch).
