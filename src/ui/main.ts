@@ -378,13 +378,23 @@ async function playDeal(): Promise<void> {
 // ---------------------------------------------------------------- turn driver
 let lastTurnSig = '';
 let lastOutRound = -1;
+/** going out while trailing the leader by up to this many points = "catching up"; more = "keep pushing" */
+const CATCH_UP_GAP = 200;
 function next(): void {
   if (!state) return;
   if (state.lastCall) return; // the last-call timer decides what happens next
   if (state.phase === 'roundOver') {
-    if (state.winner !== null && lastOutRound !== state.round && (ui.spectate || state.winner !== ui.human)) {
+    if (state.winner !== null && lastOutRound !== state.round) {
       lastOutRound = state.round;
-      play(ui.spectate ? 'round_over' : 'opponent_out');
+      if (ui.spectate) play('round_over');
+      else if (state.winner !== ui.human) play('opponent_out');
+      else if (state.gameWinner === null) {
+        // you went out: the round's scores are already in `totals`, so compare where you stand now
+        const mine = state.totals[ui.human];
+        const best = Math.max(...state.totals);
+        const tied = state.totals.filter((x) => x === best).length > 1;
+        play(mine < best ? (best - mine <= CATCH_UP_GAP ? 'out_catching_up' : 'out_behind') : tied ? 'out_tied' : 'out_leading');
+      }
     }
     window.setTimeout(() => { if (state && state.phase === 'roundOver' && !roundModalDismissed && modal.hidden) showRoundSummary(); }, 1200 * speedMul());
     return;

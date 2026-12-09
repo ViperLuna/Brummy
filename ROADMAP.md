@@ -74,3 +74,4 @@ Rules engine, 3-level bots, animated table, settings, rules page, autosave/expor
 - Wired: `your_turn` (once per turn at the local player's seat, in `next()`, deduped by round:turn:discardCount).
 - Wired: `opponent_out` (round ends with someone else out, once per round, in `next()` roundOver branch).
 - Wired: `round_over` (spectators, when anyone goes out; replaces `opponent_out` for spectators).
+- Wired: `out_leading` / `out_tied` / `out_catching_up` (≤200 behind, `CATCH_UP_GAP` in main.ts) / `out_behind` — played locally when YOU go out (not on the game-ending round), from post-round `totals`.

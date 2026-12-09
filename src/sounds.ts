@@ -18,6 +18,7 @@ for (const r of RANK_NAMES) FILES[`wild_${r}`] = `audio/narration/wild_${r}.mp3`
 FILES.your_turn = 'audio/narration/your_turn.mp3';
 FILES.opponent_out = 'audio/narration/opponent_out.mp3';
 FILES.round_over = 'audio/narration/round_over.mp3';
+for (const k of ['out_tied', 'out_leading', 'out_catching_up', 'out_behind']) FILES[k] = `audio/narration/${k}.mp3`;
 FILES.rummy_called = 'audio/narration/rummy_called.mp3';
 
 /** Narration for "<rank>s are wild" (rank 1..13). */
