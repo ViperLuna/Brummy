@@ -382,7 +382,10 @@ function next(): void {
   if (!state) return;
   if (state.lastCall) return; // the last-call timer decides what happens next
   if (state.phase === 'roundOver') {
-    if (!ui.spectate && state.winner !== null && state.winner !== ui.human && lastOutRound !== state.round) { lastOutRound = state.round; play('opponent_out'); }
+    if (state.winner !== null && lastOutRound !== state.round && (ui.spectate || state.winner !== ui.human)) {
+      lastOutRound = state.round;
+      play(ui.spectate ? 'round_over' : 'opponent_out');
+    }
     window.setTimeout(() => { if (state && state.phase === 'roundOver' && !roundModalDismissed && modal.hidden) showRoundSummary(); }, 1200 * speedMul());
     return;
   }
