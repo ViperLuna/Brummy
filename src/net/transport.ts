@@ -17,6 +17,8 @@ export interface HostEndpoint {
   close(): void;
 }
 
+import { TURN_CREDENTIALS_URL } from './turnConfig';
+
 export type TransportKind = 'peer' | 'local';
 
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -33,7 +35,7 @@ const CONNECT_TIMEOUT_MS = 25000;
  * STUN finds each player's public address; TURN relays the (encrypted) game traffic when a direct link is
  * impossible, e.g. phone on mobile data <-> laptop on Wi-Fi. Ports 80/443 get through strict networks.
  */
-const ICE_CONFIG = {
+const ICE_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:openrelay.metered.ca:80' },
@@ -46,6 +48,25 @@ const ICE_CONFIG = {
   ],
 };
 const log = (...a: unknown[]) => console.info('[brummy-net]', ...a);
+
+let extraServers: RTCIceServer[] | null = null;
+/** The built-in servers plus, when configured, relay servers fetched from the provider. */
+async function iceConfig(): Promise<RTCConfiguration> {
+  if (extraServers === null) {
+    extraServers = [];
+    if (TURN_CREDENTIALS_URL) {
+      try {
+        const ctl = new AbortController();
+        const to = window.setTimeout(() => ctl.abort(), 4000);
+        const r = await fetch(TURN_CREDENTIALS_URL, { signal: ctl.signal });
+        window.clearTimeout(to);
+        const j = (await r.json()) as unknown;
+        if (Array.isArray(j)) { extraServers = j as RTCIceServer[]; log('loaded', extraServers.length, 'relay servers'); }
+      } catch (e) { log('could not load relay servers', e); }
+    }
+  }
+  return { iceServers: [...extraServers, ...(ICE_CONFIG.iceServers as RTCIceServer[])] };
+}
 
 // ---------------------------------------------------------------- PeerJS
 function wrapPeerConn(conn: import('peerjs').DataConnection): Conn {
@@ -62,12 +83,13 @@ function wrapPeerConn(conn: import('peerjs').DataConnection): Conn {
 
 async function peerHost(wanted?: string): Promise<HostEndpoint> {
   const { Peer } = await import('peerjs');
+  const config = await iceConfig();
   // reopening a room after a refresh: the matchmaking server may need a while to release the old code
   const claimUntil = wanted ? Date.now() + 40000 : 0;
   for (let attempt = 0; attempt < 6 || Date.now() < claimUntil; attempt++) {
     const reclaiming = !!wanted && Date.now() < claimUntil;
     const code = reclaiming ? wanted! : makeCode();
-    const peer = new Peer(PEER_PREFIX + code, { debug: 0, config: ICE_CONFIG });
+    const peer = new Peer(PEER_PREFIX + code, { debug: 0, config });
     const ok = await new Promise<boolean>((resolve, reject) => {
       const timer = window.setTimeout(() => reject(new Error('Could not reach the matchmaking server (timed out).')), 12000);
       peer.on('open', () => { window.clearTimeout(timer); resolve(true); });
@@ -96,8 +118,9 @@ async function peerHost(wanted?: string): Promise<HostEndpoint> {
 
 async function peerJoin(code: string, onStatus: (s: string) => void = () => {}): Promise<Conn> {
   const { Peer } = await import('peerjs');
+  const config = await iceConfig();
   onStatus('Contacting the matchmaking server…');
-  const peer = new Peer({ debug: 0, config: ICE_CONFIG });
+  const peer = new Peer({ debug: 0, config });
   await new Promise<void>((resolve, reject) => {
     const timer = window.setTimeout(() => reject(new Error('Could not reach the matchmaking server (timed out).')), 12000);
     peer.on('open', () => { window.clearTimeout(timer); log('guest registered as', peer.id); resolve(); });
@@ -210,7 +233,7 @@ export async function checkConnection(): Promise<NetCheck> {
   const out: NetCheck = { host: 0, mdns: 0, srflx: 0, relay: 0, errors: [], ms: 0 };
   const t0 = Date.now();
   if (typeof RTCPeerConnection === 'undefined') { out.errors.push('This browser has no WebRTC.'); return out; }
-  const pc = new RTCPeerConnection(ICE_CONFIG);
+  const pc = new RTCPeerConnection(await iceConfig());
   pc.createDataChannel('check');
   pc.addEventListener('icecandidate', (e) => {
     const c = e.candidate?.candidate;
