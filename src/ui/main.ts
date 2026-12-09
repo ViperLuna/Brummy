@@ -56,7 +56,7 @@ const scene = new Scene(tableEl, $('cards'), $('world'), $('zones'), $('ghosts')
 const btnFit = $<HTMLButtonElement>('btnFit');
 let state: GameState | null = null;
 const ui: UIState = {
-  selected: new Set(), sort: prefs.sort, customOrder: [], drag: null, human: 0, spectate: false, showHands: false, reveal: new Set(), dealing: false,
+  selected: new Set(), sort: prefs.sort, customOrder: [], drag: null, human: 0, spectate: false, showHands: false, reveal: new Set(), dealing: false, wildShown: true,
   hoverFrom: null, hoverBad: false, droppable: new Set(), swappable: new Set(), mustPlay: null, canDraw: false, rummy: new Set(),
   cam: { zoom: 1, px: 0, py: 0 },
 };
@@ -302,6 +302,8 @@ async function playDeal(): Promise<void> {
   resetOrder();
   const tok = ++botToken;
   ui.dealing = true;
+  ui.wildShown = false;
+  let announced = false;
   ui.selected.clear();
   const wildCard = s.dealOrder[s.dealOrder.length - 1].card;
   // Everyone's first card is dealt face-up; the dealer's last card stays hidden until the wild reveal.
@@ -346,7 +348,14 @@ async function playDeal(): Promise<void> {
   if (!skipped) {
     ui.reveal.add(wildCard); // flip the dealer's last card: its rank is wild
     play(wildSound(s.wildRank), 'voice', true);
+    announced = true;
     refresh({ holdRest: true, pileAt: s.dealer });
+    // the gold wild skin appears only once the card has completely turned over
+    window.setTimeout(() => {
+      if (tok !== botToken || !ui.dealing) return;
+      ui.wildShown = true;
+      refresh({ holdRest: true, pileAt: s.dealer });
+    }, 0.45 * mul * 1000 + 60);
     skipped = await dealWait(1700 * mul);
     if (tok !== botToken) { btnSkip.hidden = true; return; }
   }
@@ -359,14 +368,12 @@ async function playDeal(): Promise<void> {
   btnSkip.hidden = true;
   if (skipped) {
     pauseAnim(80);
-    ui.reveal = new Set();
-    ui.dealing = false;
-    refresh();
-  } else {
-    ui.reveal = new Set();
-    ui.dealing = false;
-    refresh();
+    if (!announced) play(wildSound(s.wildRank), 'voice', true); // skipped before the reveal: still tell them what's wild
   }
+  ui.reveal = new Set();
+  ui.dealing = false;
+  ui.wildShown = true;
+  refresh();
   await sleep((skipped ? 150 : 700) * mul);
   if (tok !== botToken) return;
   if (role === 'guest' && heldView) { const h = heldView; heldView = null; applyView(h.v, h.deal); return; }

@@ -17,6 +17,8 @@ export interface UIState {
   /** while dealing, cards in this set show face-up for everyone */
   reveal: Set<number>;
   dealing: boolean;
+  /** false during a deal until the dealer's last card has fully flipped: only then do wild cards get the gold skin */
+  wildShown: boolean;
   /** discard index being hovered (for the take-range highlight) */
   hoverFrom: number | null;
   hoverBad: boolean;
@@ -406,7 +408,7 @@ export class Scene {
       el.classList.toggle('sel', ui.selected.has(id));
       el.classList.toggle('dragging', ui.drag?.id === id);
       const isWild = isWildCard(id, wild);
-      el.classList.toggle('wildc', isWild && up);
+      el.classList.toggle('wildc', isWild && up && (!ui.dealing || ui.wildShown));
       // ownership ring for cards on someone else's meld
       let own = '';
       let tag = '';
