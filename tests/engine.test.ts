@@ -315,6 +315,24 @@ describe('Rummy calls', () => {
     expect(rummyOptions(s, 0).map((o) => o.cardId)).toContain(c(6, S));
   });
 
+  it('whoever just discarded is locked out of every Rummy, even on older cards, until another player discards', () => {
+    const s = blank();
+    s.melds = [run345()];
+    s.hands[0] = [c(6, S), c(2, D)];
+    s.hands[1] = [c(9, H)]; s.hands[2] = [c(9, D)];
+    applyAction(s, { type: 'draw', player: 0 });
+    applyAction(s, { type: 'discard', player: 0, cardId: c(6, S) });
+    applyAction(s, { type: 'draw', player: 1 });
+    applyAction(s, { type: 'discard', player: 1, cardId: c(9, H) });
+    expect(rummyOptions(s, 1)).toHaveLength(0); // player 1 just discarded: no Rummy on the older 6♠ either
+    expect(rummyOptions(s, 2).map((o) => o.cardId)).toContain(c(6, S));
+    expect(rummyOptions(s, 0).map((o) => o.cardId)).toContain(c(6, S));
+    applyAction(s, { type: 'draw', player: 2 });
+    applyAction(s, { type: 'discard', player: 2, cardId: c(9, D) });
+    expect(rummyOptions(s, 2)).toHaveLength(0); // the lock moves to the new discarder
+    expect(rummyOptions(s, 1).map((o) => o.cardId)).toContain(c(6, S)); // and player 1 is free again
+  });
+
   it('a call moves the card to the meld, scores for the caller, and does not change whose turn it is', () => {
     const s = blank();
     s.melds = [run345()];

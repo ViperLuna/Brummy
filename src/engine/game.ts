@@ -327,8 +327,15 @@ export function claimableCards(s: GameState): number[] {
   return s.discard.filter((cardId) => isWildCard(cardId, s.wildRank) || s.melds.some((m) => layoffOptions(m, [cardId], s.wildRank, s.config).length > 0));
 }
 
+/** Who made the most recent discard of the round; they can't call Rummy until someone else discards. */
+export function lastDiscarder(s: GameState): number | null {
+  for (const info of Object.values(s.discardInfo ?? {})) if (info.seq === s.discardCount) return info.by;
+  return null;
+}
+
 export function rummyOptions(s: GameState, player: number): RummyOption[] {
   if (s.phase !== 'turn') return [];
+  if (lastDiscarder(s) === player) return []; // just discarded: locked out of every Rummy until another player discards
   if (s.discard.length <= 1 && s.draw.length === 0) return []; // never strand the table without cards
   const out: RummyOption[] = [];
   const open = s.rummyOpen ?? [];
