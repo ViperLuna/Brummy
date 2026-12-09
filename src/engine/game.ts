@@ -298,7 +298,7 @@ export function applyAction(s: GameState, a: Action): Result {
       // Taking the top discard is not a free pass: you can't throw that same card straight back
       // (unless it's literally all you have, e.g. a floating player).
       if (s.pickedTop === a.cardId && hand.length > 1) {
-        return err(`You can't discard the ${cardName(a.cardId)} you just took from the discards. Play it or keep it, and discard something else.`);
+        return err(`You can't discard the ${cardName(a.cardId)} you just took on its own from the discards. Play it or keep it, and discard something else.`);
       }
       hand.splice(hand.indexOf(a.cardId), 1);
       s.discard.push(a.cardId);
