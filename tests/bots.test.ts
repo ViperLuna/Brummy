@@ -77,4 +77,33 @@ describe('log grammar', () => {
       }
     }
   });
+
+  it('bots usually notice when a play would hand the table a Rummy from the fan, by skill level', () => {
+    const c = (rank: number, suit: number) => suit * 13 + (rank - 1);
+    const rate = (level: Level) => {
+      let lay = 0;
+      const N = 300;
+      for (let seed = 1; seed <= N; seed++) {
+        const cfg = defaultConfig();
+        cfg.players = [0, 1].map((i) => ({ name: 'B' + i, kind: 'bot' as const, level, color: '#fff' }));
+        const s = newGame(cfg, seed);
+        s.wildRank = 12;
+        s.hands = [[c(6, 3), c(10, 2), c(13, 1), c(2, 0)], [c(9, 0)]];
+        // a 3-4-5 club run; laying the 6♣ would make the 7♣ in the fan callable
+        s.melds = [{ id: 1, kind: 'run', home: 1, rank: 0, suit: 3, start: 2, cards: [c(3, 3), c(4, 3), c(5, 3)].map((id) => ({ id, owner: 1, wild: false })) }];
+        s.discard = [c(7, 3)]; s.discardInfo = {}; s.discardCount = 0; s.rummyOpen = [];
+        s.draw = [c(8, 1), c(9, 1)]; s.turn = 0; s.turnPhase = 'play'; s.phase = 'turn'; s.mustPlay = null; s.pickedTop = null;
+        const a = botNextAction(s);
+        if (a && a.type === 'layoff') lay++;
+      }
+      return lay / N;
+    };
+    const hard = rate('hard');
+    const normal = rate('normal');
+    const easy = rate('easy');
+    expect(hard).toBeLessThan(0.25); // mostly looks, occasionally misses
+    expect(hard).toBeGreaterThan(0); // but it is still human-ish: it does miss now and then
+    expect(normal).toBeGreaterThan(hard);
+    expect(easy).toBeGreaterThan(normal);
+  });
 });

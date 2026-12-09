@@ -1,5 +1,5 @@
 import { cardPoints, cardRank, cardSuit, cyc, isWildCard, nextRandom } from './cards';
-import { applyAction, canTakeDiscard, rummyOptions, swapOptions } from './game';
+import { applyAction, claimableCards, canTakeDiscard, rummyOptions, swapOptions } from './game';
 import { canSwap, layoffOptions } from './melds';
 import { enumeratePlays } from './plays';
 import type { Action, GameState, Level } from './types';
@@ -63,6 +63,12 @@ function rummyCare(level: Level, rng: Rng): number {
   return 0; // easy bots hand out gifts
 }
 
+/** How closely a bot checks the fan before laying down or adding to a play (0 = didn't look this time). */
+function fanCare(level: Level, rng: Rng): number {
+  const look = level === 'hard' ? 0.9 : level === 'normal' ? 0.6 : 0.15;
+  return nextRandom(rng) < look ? (level === 'hard' ? 1 : level === 'normal' ? 0.7 : 0.4) : 0;
+}
+
 function chooseDiscard(s: GameState, p: number, rng: Rng, noise: number, level: Level): number {
   const hand = s.hands[p];
   // Rules: the single card just taken from the discards can't go straight back (unless it's all we hold).
@@ -88,11 +94,12 @@ function chooseDiscard(s: GameState, p: number, rng: Rng, noise: number, level: 
 }
 
 /** Plays out the rest of the turn on a clone; returns the action list and its value. */
-function simulate(s0: GameState, p: number, level: Level, rng: Rng, noise: number): { actions: Action[]; value: number } {
+function simulate(s0: GameState, p: number, level: Level, rng: Rng, noise: number, care: number): { actions: Action[]; value: number } {
   const s = structuredClone(s0);
   const actions: Action[] = [];
   const cfg = s.config;
   const stopChance = level === 'easy' ? 0.35 : 0;
+  const gifts0 = new Set(claimableCards(s));
   for (let guard = 0; guard < 30 && s.phase === 'turn' && s.turn === p && s.turnPhase === 'play'; guard++) {
     const hand = s.hands[p];
     let plays = enumeratePlays(s.melds, hand, s.wildRank, cfg, s.mustPlay ?? undefined);
@@ -104,18 +111,38 @@ function simulate(s0: GameState, p: number, level: Level, rng: Rng, noise: numbe
       applyAction(s, a);
       break;
     }
-    let best = plays[0];
-    let bestScore = -Infinity;
-    for (const pl of plays) {
+    const toAction = (pl: (typeof plays)[number]): Action => pl.kind === 'meld'
+      ? { type: 'meld', player: p, cardIds: pl.cardIds, optionKey: pl.optionKey }
+      : { type: 'layoff', player: p, meldId: pl.meldId!, cardIds: pl.cardIds, optionKey: pl.optionKey };
+    const scored = plays.map((pl) => {
       const left = hand.length - pl.cardIds.length;
       let sc = pl.points + pl.cardIds.length * 2 + nextRandom(rng) * noise;
       if (left === 1) sc += 600; // play, then discard the last card and win
       else if (left === 0) sc += 150; // float
-      if (sc > bestScore) { bestScore = sc; best = pl; }
+      return { pl, sc, left };
+    }).sort((x, y) => y.sc - x.sc);
+    // Did this play hand the table a Rummy from the fan (a card that now fits, or the card a wild stands in for)?
+    // Bots usually look; now and then they don't, like people.
+    if (care > 0) {
+      const before = new Set(claimableCards(s));
+      for (const e of scored.slice(0, 6)) {
+        if (e.left <= 1) continue; // going out or floating beats worrying about it
+        const c = structuredClone(s);
+        if (!applyAction(c, toAction(e.pl)).ok) continue;
+        const gifts = claimableCards(c).filter((id) => !before.has(id));
+        if (gifts.length) e.sc -= care * (gifts.reduce((m, id) => m + cardPoints(id, s.wildRank, s.config.points), 0) * 1.5 + 12);
+      }
+      scored.sort((x, y) => y.sc - x.sc);
+      if (scored[0].sc < 0 && scored[0].left > 1) {
+        // every play would feed the table: hold the cards for now and just discard
+        const d: Action = { type: 'discard', player: p, cardId: chooseDiscard(s, p, rng, noise, level) };
+        actions.push(d);
+        applyAction(s, d);
+        break;
+      }
     }
-    const a: Action = best.kind === 'meld'
-      ? { type: 'meld', player: p, cardIds: best.cardIds, optionKey: best.optionKey }
-      : { type: 'layoff', player: p, meldId: best.meldId!, cardIds: best.cardIds, optionKey: best.optionKey };
+    const best = scored[0].pl;
+    const a = toAction(best);
     actions.push(a);
     if (!applyAction(s, a).ok) break;
     if (s.hands[p].length === 1 && s.mustPlay === null) {
@@ -128,8 +155,13 @@ function simulate(s0: GameState, p: number, level: Level, rng: Rng, noise: numbe
   let value = evaluate(s, p);
   const lastA = actions[actions.length - 1];
   if (lastA?.type === 'discard' && s.phase === 'turn') {
-    const care = rummyCare(level, rng);
-    if (care > 0) value -= care * rummyRisk(s, lastA.cardId);
+    const dcare = rummyCare(level, rng);
+    if (dcare > 0) value -= dcare * rummyRisk(s, lastA.cardId);
+  }
+  if (care > 0 && s.phase === 'turn') {
+    // plays that leave a fan card newly callable (or the very card a wild stands in for) hand the table a Rummy
+    const handed = claimableCards(s).filter((id) => !gifts0.has(id) && !(lastA?.type === 'discard' && lastA.cardId === id));
+    if (handed.length) value -= care * (handed.reduce((m, id) => m + cardPoints(id, s.wildRank, s.config.points), 0) * 1.5 + 12);
   }
   return { actions, value };
 }
@@ -142,9 +174,10 @@ function runs(level: Level): { n: number; noise: number } {
 
 function bestPlan(s: GameState, p: number, level: Level, rng: Rng) {
   const { n, noise } = runs(level);
-  let best = simulate(s, p, level, rng, level === 'hard' ? 0 : noise);
+  const care = fanCare(level, rng); // did this bot look at the fan this turn? (one look per turn, shared by every what-if)
+  let best = simulate(s, p, level, rng, level === 'hard' ? 0 : noise, care);
   for (let i = 1; i < n; i++) {
-    const r = simulate(s, p, level, rng, noise);
+    const r = simulate(s, p, level, rng, noise, care);
     if (r.value > best.value) best = r;
   }
   return best;
