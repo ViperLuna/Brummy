@@ -278,7 +278,7 @@ function updateButtons(): void {
   btnDiscard.hidden = false;
   btnClear.hidden = false;
   btnMeld.textContent = 'Lay down';
-  btnMeld.disabled = !(mine && s.turnPhase === 'play' && ui.selected.size > 0);
+  btnMeld.disabled = !(mine && s.turnPhase === 'play' && ui.selected.size >= s.config.minMeld);
   btnDiscard.disabled = !(mine && s.turnPhase === 'play' && ui.selected.size === 1 && s.mustPlay === null);
   btnClear.disabled = ui.selected.size === 0;
   btnRummy.hidden = false;
