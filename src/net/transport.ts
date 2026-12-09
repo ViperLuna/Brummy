@@ -39,7 +39,7 @@ const ICE_CONFIG = {
     { urls: 'stun:openrelay.metered.ca:80' },
     { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' },
     {
-      urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp'],
+      urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turn:openrelay.metered.ca:443?transport=tcp', 'turns:openrelay.metered.ca:443?transport=tcp'],
       username: 'openrelayproject',
       credential: 'openrelayproject',
     },
@@ -192,4 +192,46 @@ export async function hostEndpoint(kind: TransportKind, wanted?: string): Promis
 }
 export async function connectToHost(kind: TransportKind, code: string, onStatus?: (s: string) => void): Promise<Conn> {
   return kind === 'local' ? localJoin(code) : peerJoin(code, onStatus);
+}
+
+// ---------------------------------------------------------------- connection check
+export interface NetCheck {
+  host: number;
+  /** local-network addresses the browser hid behind a random name (Chrome does this) */
+  mdns: number;
+  srflx: number;
+  relay: number;
+  errors: string[];
+  ms: number;
+}
+
+/** Gathers network candidates for a few seconds and reports what this device can reach. */
+export async function checkConnection(): Promise<NetCheck> {
+  const out: NetCheck = { host: 0, mdns: 0, srflx: 0, relay: 0, errors: [], ms: 0 };
+  const t0 = Date.now();
+  if (typeof RTCPeerConnection === 'undefined') { out.errors.push('This browser has no WebRTC.'); return out; }
+  const pc = new RTCPeerConnection(ICE_CONFIG);
+  pc.createDataChannel('check');
+  pc.addEventListener('icecandidate', (e) => {
+    const c = e.candidate?.candidate;
+    if (!c) return;
+    const type = / typ (\w+)/.exec(c)?.[1];
+    if (type === 'host') { out.host++; if (/\.local /.test(c)) out.mdns++; }
+    else if (type === 'srflx') out.srflx++;
+    else if (type === 'relay') out.relay++;
+  });
+  pc.addEventListener('icecandidateerror', (e) => {
+    const ev = e as RTCPeerConnectionIceErrorEvent;
+    const msg = `${ev.url || 'a server'}: ${ev.errorCode ?? ''} ${ev.errorText ?? ''}`.trim();
+    if (!out.errors.includes(msg)) out.errors.push(msg);
+  });
+  await new Promise<void>((resolve) => {
+    const done = () => resolve();
+    const timer = window.setTimeout(done, 9000);
+    pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') { window.clearTimeout(timer); done(); } });
+    pc.createOffer().then((o) => pc.setLocalDescription(o)).catch(() => { window.clearTimeout(timer); done(); });
+  });
+  pc.close();
+  out.ms = Date.now() - t0;
+  return out;
 }

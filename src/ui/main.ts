@@ -9,7 +9,7 @@ import { PLAYER_COLORS, defaultConfig } from '../engine/types';
 import type { Action, Config, GameState, Level, Result } from '../engine/types';
 import { GuestSession, HostSession, cleanName } from '../net/session';
 import type { GuestHooks, HostHooks, LobbyInfo } from '../net/session';
-import { hostEndpoint, normalizeCode } from '../net/transport';
+import { checkConnection, hostEndpoint, normalizeCode } from '../net/transport';
 import type { TransportKind } from '../net/transport';
 import { makePerm, viewFor } from '../net/view';
 import type { PlayerView } from '../net/view';
@@ -1176,10 +1176,27 @@ document.addEventListener('visibilitychange', () => {
 function showOnline(): void {
   const sh = showModal(`<h2>Play online</h2>
     <p class="sub">Friends join with a short room code. The host's browser runs the game, so the host needs to stay connected.</p>
-    <div class="menu"><button id="oHost" class="primary">Host a game</button><button id="oJoin">Join a game</button><button id="oBack" class="ghostbtn">Back</button></div>`);
+    <div class="menu"><button id="oHost" class="primary">Host a game</button><button id="oJoin">Join a game</button><button id="oCheck" class="ghostbtn">Test my connection</button><button id="oBack" class="ghostbtn">Back</button></div>`);
+  sh.querySelector<HTMLElement>('#oCheck')!.onclick = () => showConnectionCheck();
   sh.querySelector<HTMLElement>('#oHost')!.onclick = () => showHostForm();
   sh.querySelector<HTMLElement>('#oJoin')!.onclick = () => showJoinForm();
   sh.querySelector<HTMLElement>('#oBack')!.onclick = () => showMenu();
+}
+
+function showConnectionCheck(): void {
+  const sh = showModal('<h2>Testing your connection…</h2><p class="sub">This takes a few seconds.</p>');
+  void checkConnection().then((r) => {
+    let verdict: string;
+    if (r.srflx === 0 && r.relay === 0) verdict = "<b>This network looks blocked.</b> This device couldn't reach the internet-facing helpers WebRTC needs. Try another Wi-Fi or mobile data, or a different browser.";
+    else if (r.relay > 0) verdict = '<b>Looks good.</b> You can connect directly, and the backup relay works too, so even tricky networks should be fine.';
+    else verdict = "<b>Mostly good, but the backup relay can't be reached.</b> Connecting from far away should work. Two devices on the <i>same</i> Wi-Fi might not, especially in Chrome, which hides local addresses. If that happens, put one device on mobile data or use Firefox.";
+    const hidden = r.mdns > 0 && r.host === r.mdns ? '<li>This browser hides its local-network address (normal for Chrome). Same-Wi-Fi connections then depend on your router.</li>' : '';
+    sh.innerHTML = `<h2>Connection test</h2><p>${verdict}</p>
+      <ul class="plist"><li>Direct (local network): ${r.host}</li><li>Direct (internet): ${r.srflx}</li><li>Backup relay: ${r.relay}</li>${hidden}</ul>
+      ${r.errors.length ? `<details><summary>Technical details</summary><p class="sub">${r.errors.map(escapeHtml).join('<br>')}</p></details>` : ''}
+      <div class="foot"><button id="oBack" class="primary">Back</button></div>`;
+    sh.querySelector<HTMLElement>('#oBack')!.onclick = () => showOnline();
+  });
 }
 
 function showHostForm(error = ''): void {
