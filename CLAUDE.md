@@ -6,3 +6,4 @@
 - Engine (`src/engine`) stays pure/JSON-serializable. Hand sorting/arranging is local UI state only, never in `GameState`.
 - Browser checks: Playwright against `npx vite preview --port 4173 --host 127.0.0.1`; `window.brummy` exposes state helpers for tests.
 - Don't change settled rules without asking.
+- If the owner's exact same message arrives twice, it's an app glitch (their words). Treat it as one message, not as emphasis or a correction.
