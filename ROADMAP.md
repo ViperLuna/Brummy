@@ -70,3 +70,4 @@ Rules engine, 3-level bots, animated table, settings, rules page, autosave/expor
 - `src/sounds.ts`: id -> file map (`FILES`), `play(id, 'voice'|'sfx', interrupt?)`, `preload()`; voice lines queue, sfx overlap. Uses the AudioContext unlocked by the splash button; silent if locked/missing.
 - Files live in `public/audio/narration/` (`wild_<ace|2..10|jack|queen|king>.mp3`) and later `public/audio/sfx/`. Menu has narrator/SFX volume + mute (saved in `brummy.audio`).
 - Wired: wild-rank narration at the dealer's last-card flip. All 13 wild files received. Owner sends batches of files; rename to the scheme above.
+- Wired: `rummy_called` (any Rummy call: local/bot via doRummy, guest calls on host, and guests watching via log lines).

@@ -498,6 +498,7 @@ function doRummy(player: number, o: RummyOption): boolean {
   const res = applyAction(state, { type: 'rummy', player, cardId: o.cardId, meldId: o.meldId, optionKey: o.optionKey });
   if (!res.ok) { toast(res.error, true); refresh(); return false; }
   pauseUntil = Date.now() + 900 * speedMul();
+  play('rummy_called');
   toast(!ui.spectate && player === ui.human ? `Rummy! You took the ${cardName(o.cardId)}.` : `${pname(player)} called Rummy! (${cardName(o.cardId)})`);
   save();
   refresh();
@@ -1486,7 +1487,7 @@ function applyRemote(seat: number, a: Action): void {
   if (!state) return;
   const res = applyAction(state, a);
   if (!res.ok) { hostSes?.sendError(seat, res.error); return; }
-  if (a.type === 'rummy') { pauseUntil = Date.now() + 900 * speedMul(); toast(`${pname(seat)} called Rummy!`); }
+  if (a.type === 'rummy') { pauseUntil = Date.now() + 900 * speedMul(); play('rummy_called'); toast(`${pname(seat)} called Rummy!`); }
   save();
   refresh();
   next();
@@ -1683,6 +1684,7 @@ function applyView(v: PlayerView, deal: boolean): void {
   ui.showHands = false;
   if (guestLobbyOpen || joinWaitOpen) { guestLobbyOpen = false; joinWaitOpen = false; hideModal(); }
   if (sameRound && prev) {
+    if (state.log.slice(prev.log.length).some((l) => /called Rummy/.test(l))) play('rummy_called');
     for (const line of state.log.slice(prev.log.length).filter((l) => /Rummy|floating|Last call|swapped/.test(l)).slice(-2)) toast(line);
   }
   if (deal) { roundModalDismissed = false; hideModal(); void playDeal(); return; }
