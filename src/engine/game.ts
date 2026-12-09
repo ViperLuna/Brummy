@@ -40,6 +40,7 @@ export function newGame(config: Config, seed: number = Date.now()): GameState {
     discardCount: 0,
     rummyOpen: [],
     turnTouched: [],
+    makerLock: null,
   };
   s.dealer = Math.floor(nextRandom(s) * config.players.length);
   startRound(s, true);
@@ -58,6 +59,7 @@ export function startRound(s: GameState, first = false): void {
   s.hands = s.config.players.map(() => []);
   s.melds = [];
   s.turnTouched = [];
+  s.makerLock = null;
   s.nextMeldId = 1;
   s.firstCards = [];
   s.dealOrder = [];
@@ -114,6 +116,8 @@ function reshuffleIfNeeded(s: GameState): void {
 function nextTurn(s: GameState): void {
   // A Rummy only opens once the player who made it possible has finished their turn.
   s.rummyOpen = claimableCards(s);
+  // whoever just played can't call Rummy onto their own plays until another player has discarded
+  s.makerLock = { player: s.turn, melds: [...(s.turnTouched ?? [])], seq: s.discardCount };
   s.turnTouched = [];
   s.turn = (s.turn + 1) % s.config.players.length;
   s.turnPhase = 'start';
@@ -355,6 +359,8 @@ export function rummyOptions(s: GameState, player: number): RummyOption[] {
     if (info && info.by === player && s.discardCount === info.seq) continue;
     for (const m of s.melds) {
       if ((s.turnTouched ?? []).includes(m.id)) continue; // laid or added to this turn: opens when that turn ends
+      const ml = s.makerLock;
+      if (ml && ml.player === player && ml.seq === s.discardCount && ml.melds.includes(m.id)) continue; // your own play: wait for the next discard
       for (const o of layoffOptions(m, [cardId], s.wildRank, s.config)) {
         const side = m.kind === 'set' ? '' : o.front.length ? ' (front)' : ' (end)';
         out.push({ cardId, meldId: m.id, optionKey: o.key, label: `${cardName(cardId)} on ${meldTitle(m)}${side}` });

@@ -108,6 +108,8 @@ export interface GameState {
   rummyOpen: number[];
   /** plays laid down or added to during the current turn: closed to Rummy calls until that turn ends */
   turnTouched: number[];
+  /** the player who just finished a turn can't call Rummy onto the plays they made until another player discards */
+  makerLock: { player: number; melds: number[]; seq: number } | null;
 }
 
 export type Action =

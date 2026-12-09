@@ -438,6 +438,23 @@ describe('Rummy calls', () => {
     expect(applyAction(s, { type: 'rummy', player: 2, cardId: c(6, S), meldId: 1 }).ok).toBe(true);
   });
 
+  it('a player who laid down a meld (even by floating, with no discard) cannot Rummy onto it until another player discards', () => {
+    const s = blank();
+    s.discard = [c(6, S)];
+    s.draw = [c(2, C), c(8, C), c(9, C)];
+    s.hands[0] = [c(3, S), c(4, S), c(5, S)];
+    s.hands[1] = [c(9, H)];
+    applyAction(s, { type: 'draw', player: 0 });
+    s.hands[0] = [c(3, S), c(4, S), c(5, S)];
+    applyAction(s, { type: 'meld', player: 0, cardIds: [c(3, S), c(4, S), c(5, S)] });
+    expect(s.floating[0]).toBe(true);
+    expect(rummyOptions(s, 0)).toHaveLength(0); // their own play: not yet
+    expect(rummyOptions(s, 2).map((o) => o.cardId)).toEqual([c(6, S)]); // everyone else can
+    applyAction(s, { type: 'draw', player: 1 });
+    applyAction(s, { type: 'discard', player: 1, cardId: c(9, H) });
+    expect(rummyOptions(s, 0).map((o) => o.cardId)).toContain(c(6, S)); // another player has discarded: now they can
+  });
+
   it('floating (no discard) also ends the turn and opens Rummies', () => {
     const s = blank();
     s.discard = [c(6, S)];

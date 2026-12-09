@@ -39,7 +39,7 @@ export const RULES_HTML = `
 <h3>Calling Rummy!</h3>
 <ul>
   <li>Any card in the discard fan that <b>could be played onto a run or set already on the table</b> can be called with <b>Rummy!</b> by anyone except the player who just discarded: once you discard, you can't call Rummy on <i>anything</i> until another player has discarded. The button lights up when you can call.</li>
-  <li>A Rummy only <b>opens once the player who made it possible has finished their turn</b> (by discarding, or floating). Anything laid down or added to during a turn stays closed to Rummy until that turn ends. After that you can call it <b>at any time</b>, even out of turn. Play pauses for a moment, the card jumps onto the meld you choose, it <b>scores for you</b>, and play carries on. It can only extend an existing run or set, never start a new one.</li>
+  <li>A Rummy only <b>opens once the player who made it possible has finished their turn</b> (by discarding, or floating). Anything laid down or added to during a turn stays closed to Rummy until that turn ends, and the player who made the play can't call Rummy onto it themselves until another player has discarded. After that you can call it <b>at any time</b>, even out of turn. Play pauses for a moment, the card jumps onto the meld you choose, it <b>scores for you</b>, and play carries on. It can only extend an existing run or set, never start a new one.</li>
   <li>First to tap wins. The player who discarded the card has to wait: once somebody else has discarded after them, they can call it too.</li>
   <li>There's no penalty for leaving one, other than the points you gave up. Sometimes it's smart to leave a Rummy so nobody has to scoop up the whole fan to reach a card.</li>
 </ul>
