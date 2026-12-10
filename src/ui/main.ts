@@ -467,7 +467,7 @@ function next(): void {
     if (state.winner !== null && lastOutRound !== state.round) {
       lastOutRound = state.round;
       if (state.gameWinner !== null) play(ui.spectate ? 'gameover_spectator' : state.gameWinner === ui.human ? 'gameover_you' : 'gameover_opponent');
-      else if (state.outCold) play(ui.spectate ? 'cold_spectator' : state.winner === ui.human ? 'cold_you' : 'cold_opponent');
+      else if (state.outCold) sayPlayer(state.winner, 'went_out_cold', ui.spectate ? 'cold_spectator' : state.winner === ui.human ? 'cold_you' : 'cold_opponent');
       else if (ui.spectate) play('round_over');
       else if (state.winner !== ui.human) play('opponent_out');
       else if (state.gameWinner === null) {
