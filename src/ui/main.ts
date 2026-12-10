@@ -810,6 +810,7 @@ window.addEventListener('pointermove', (e) => {
       ui.sort = 'custom';
       ui.drag = { id: dragCand.id, x: p.x, y: p.y };
       playGroup('lift'); // picked up
+      dragStartSlot = ui.customOrder.indexOf(dragCand.id);
       suppressClick = true;
       closeChooser();
     }
@@ -837,11 +838,13 @@ window.addEventListener('pointermove', (e) => {
     scheduleCam();
   }
 });
+let dragStartSlot = -1;
 const endPtr = (e: PointerEvent) => {
   pts.delete(e.pointerId);
   if (ui.drag) {
+    // set back down: only a sound if it actually landed in a different slot
+    if (ui.customOrder.indexOf(ui.drag.id) !== dragStartSlot) playGroup('lift');
     ui.drag = null;
-    playGroup('lift'); // set back down
     saveOrder();
     if (state) refresh();
   }
