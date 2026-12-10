@@ -2,7 +2,7 @@
  * - Pages and anything not fingerprinted: network first (so a new deploy shows up right away), cached copy as the fallback.
  * - Fingerprinted build files (/assets/...): cache first (their names change whenever their content does).
  * - Other sites (the PeerJS broker, relay servers) are never touched. */
-const CACHE = 'brummy-v1';
+const CACHE = 'brummy-v2';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => {
