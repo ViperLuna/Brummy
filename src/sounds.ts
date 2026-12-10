@@ -51,17 +51,27 @@ export function saveAudioPrefs(): void {
 }
 
 const buffers = new Map<string, Promise<AudioBuffer | null>>();
+/**
+ * Fetch + decode one sound. A file that doesn't exist (404) is remembered as missing and stays silent.
+ * A network or decode failure is NOT remembered, so the next preload pass or the next time the sound
+ * is actually wanted tries again.
+ */
 function load(id: string): Promise<AudioBuffer | null> {
   const ctx = audioContext();
   const url = FILES[id];
   if (!ctx || !url) return Promise.resolve(null);
   let p = buffers.get(id);
   if (!p) {
+    let missing = false;
     p = fetch(url)
-      .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('missing'))))
+      .then((r) => {
+        if (r.status === 404) { missing = true; throw new Error('missing'); }
+        return r.ok ? r.arrayBuffer() : Promise.reject(new Error('http ' + r.status));
+      })
       // callback form: older Safari has no promise-based decodeAudioData
       .then((data) => new Promise<AudioBuffer | null>((res) => { ctx.decodeAudioData(data, res, () => res(null)); }))
-      .catch(() => null);
+      .catch(() => null)
+      .then((buf) => { if (!buf && !missing) buffers.delete(id); return buf; });
     buffers.set(id, p);
   }
   return p;
@@ -81,12 +91,22 @@ export function preload(): void {
   // the lines that come up every game first, then the rest
   const first = ['your_turn', 'rummy_called'];
   voices.sort((a, b) => Number(first.includes(b)) - Number(first.includes(a)));
-  let k = 0;
-  const next = (): void => {
-    if (k >= voices.length) return;
-    void load(voices[k++]).then(() => window.setTimeout(next, 60));
+  // up to three background passes; anything that failed gets another go after a pause, then it's left
+  // alone until the sound is actually wanted (play() loads it on the spot)
+  const pass = (todo: string[], attempt: number): void => {
+    const failed: string[] = [];
+    let k = 0;
+    const next = (): void => {
+      if (k >= todo.length) {
+        if (failed.length && attempt < 3) window.setTimeout(() => pass(failed, attempt + 1), 8000 * attempt);
+        return;
+      }
+      const id = todo[k++];
+      void load(id).then((b) => { if (!b && !buffers.has(id)) failed.push(id); window.setTimeout(next, 60); });
+    };
+    next();
   };
-  window.setTimeout(next, 1500);
+  window.setTimeout(() => pass(voices, 1), 1500);
 }
 
 let voiceTail: Promise<void> = Promise.resolve();

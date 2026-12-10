@@ -90,3 +90,4 @@ Rules engine, 3-level bots, animated table, settings, rules page, autosave/expor
 - `lift` also plays whenever anyone draws from the pile or takes from the discard fan (`narrateActs`).
 - Swapping a wild plays the `lift` (pickup) sound, not `down`.
 - Preload policy: `preload()` loads all sfx immediately; narration trickles in one file at a time after ~1.5s (your_turn and rummy_called first); anything not yet loaded loads on demand. Revisit if the narration set gets large (consider per-voice preload / lazy by category).
+- Sound loading failsafe: 404 = remembered as missing (silent); network/decode failure is not cached, so `preload()` retries failed narration (up to 3 background passes, 8s/16s apart) and `play()` retries on demand.
