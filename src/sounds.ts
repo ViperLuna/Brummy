@@ -23,10 +23,14 @@ for (const k of ['cold_you', 'cold_opponent', 'cold_spectator']) FILES[k] = `aud
 for (const k of ['float_you', 'float_opponent', 'float_spectator']) FILES[k] = `audio/narration/${k}.mp3`;
 for (const k of ['gameover_you', 'gameover_opponent', 'gameover_spectator']) FILES[k] = `audio/narration/${k}.mp3`;
 for (let i = 1; i <= 4; i++) FILES[`shuffle_${i}`] = `audio/sfx/shuffle_${i}.mp3`;
+for (let i = 1; i <= 3; i++) FILES[`lift_${i}`] = `audio/sfx/lift_${i}.mp3`;
 FILES.rummy_called = 'audio/narration/rummy_called.mp3';
 
 /** Random-variant groups: `playGroup('shuffle')` plays one of these, never the same twice in a row. */
-const GROUPS: Record<string, string[]> = { shuffle: ['shuffle_1', 'shuffle_2', 'shuffle_3', 'shuffle_4'] };
+const GROUPS: Record<string, string[]> = {
+  shuffle: ['shuffle_1', 'shuffle_2', 'shuffle_3', 'shuffle_4'],
+  lift: ['lift_1', 'lift_2', 'lift_3'],
+};
 /** Per-sound gain for files recorded quietly (shuffle clips peak around -20 dBFS, about 15 dB under the narration). */
 const GAIN: Record<string, number> = { shuffle_1: 3.2, shuffle_2: 3.2, shuffle_3: 3.2, shuffle_4: 3.2 };
 const lastPick = new Map<string, string>();

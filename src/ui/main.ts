@@ -720,6 +720,7 @@ function onCardClick(id: number): void {
     case 'hand':
       if (info.owner !== ui.human) return;
       if (ui.selected.has(id)) ui.selected.delete(id); else ui.selected.add(id);
+      playGroup('lift');
       refresh();
       break;
     case 'meld': {
