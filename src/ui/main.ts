@@ -427,6 +427,7 @@ function narrateActs(s: GameState): void {
   const prev = actSeen && actSeen.round === s.round ? actSeen.log : null;
   actSeen = { round: s.round, log: s.log.length };
   if (prev === null || s.log.length === prev || ui.dealing || !s.last) return;
+  if (s.last.type === 'draw' || s.last.type === 'take') { playGroup('lift'); return; } // picking a card up from the pile or the fan
   if (!['meld', 'layoff', 'swap', 'discard', 'rummy'].includes(s.last.type)) return;
   const n = Math.min(3, Math.max(1, s.last.cardIds.length));
   for (let i = 0; i < n; i++) window.setTimeout(() => playGroup('down'), 380 * speedMul() + i * 70); // about when the cards land

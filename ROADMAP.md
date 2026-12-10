@@ -87,3 +87,4 @@ Rules engine, 3-level bots, animated table, settings, rules page, autosave/expor
 - Card select/unselect sound: `lift_1..3` (trimmed + peak-leveled to about -11 dBFS offline with ffmpeg; originals not kept), group `lift`, played on every hand-card tap toggle.
 - `lift` sounds also play when a hand card is grabbed for dragging, and when released only if it landed in a different slot.
 - `down_1..3` (trimmed + leveled ~ -10 dBFS): group `down` plays as each card lands during the deal (thinned to >=55ms apart) and after any meld/layoff/swap/Rummy/discard (`narrateActs`, up to 3 taps per action). `lift` also plays for card flips: the wild reveal and the top-card turn-up at deal end.
+- `lift` also plays whenever anyone draws from the pile or takes from the discard fan (`narrateActs`).
