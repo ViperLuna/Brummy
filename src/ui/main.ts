@@ -468,10 +468,11 @@ function next(): void {
       lastOutRound = state.round;
       if (state.gameWinner !== null) play(ui.spectate ? 'gameover_spectator' : state.gameWinner === ui.human ? 'gameover_you' : 'gameover_opponent');
       else if (state.outCold) sayPlayer(state.winner, 'went_out_cold', ui.spectate ? 'cold_spectator' : state.winner === ui.human ? 'cold_you' : 'cold_opponent');
-      else if (ui.spectate) play('round_over');
-      else if (state.winner !== ui.human) play('opponent_out');
-      else if (state.gameWinner === null) {
-        // you went out: the round's scores are already in `totals`, so compare where you stand now
+      else if (ui.spectate) sayPlayer(state.winner, 'has_gone_out', 'round_over');
+      else if (state.winner !== ui.human) sayPlayer(state.winner, 'has_gone_out', 'opponent_out');
+      else {
+        // you went out ("Player N has gone out", then how you stand): the round's scores are already in `totals`, so compare where you stand now
+        sayPlayer(state.winner, 'has_gone_out');
         const mine = state.totals[ui.human];
         const best = Math.max(...state.totals);
         const tied = state.totals.filter((x) => x === best).length > 1;

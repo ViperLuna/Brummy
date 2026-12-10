@@ -26,6 +26,7 @@ for (let i = 1; i <= 4; i++) FILES[`shuffle_${i}`] = `audio/sfx/shuffle_${i}.mp3
 for (let i = 1; i <= 3; i++) FILES[`lift_${i}`] = `audio/sfx/lift_${i}.mp3`;
 for (let i = 1; i <= 3; i++) FILES[`down_${i}`] = `audio/sfx/down_${i}.mp3`;
 for (let i = 1; i <= 6; i++) FILES[`player_${i}`] = `audio/narration/player_${i}.mp3`;
+FILES.has_gone_out = 'audio/narration/has_gone_out.mp3';
 FILES.went_out_cold = 'audio/narration/went_out_cold.mp3';
 FILES.has_called_rummy = 'audio/narration/has_called_rummy.mp3';
 FILES.rummy_called = 'audio/narration/rummy_called.mp3';
