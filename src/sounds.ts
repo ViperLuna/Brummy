@@ -158,3 +158,30 @@ export function playGroup(group: string): void {
   lastPick.set(group, id);
   play(id, 'sfx');
 }
+
+/**
+ * A short synthesized "ding" (a soft bell: two sine tones with a quick decay). Used when the turn passes
+ * to the next player. Swap it for a recorded file later by adding one to FILES and calling play() instead.
+ */
+export function ding(): void {
+  const ctx = audioContext();
+  if (!ctx || audioPrefs.muted || audioPrefs.sfx <= 0) return;
+  if (ctx.state === 'suspended') void ctx.resume();
+  const now = ctx.currentTime;
+  const out = ctx.createGain();
+  out.gain.setValueAtTime(0.0001, now);
+  out.gain.exponentialRampToValueAtTime(0.28 * audioPrefs.sfx, now + 0.006);
+  out.gain.exponentialRampToValueAtTime(0.0001, now + 0.55);
+  out.connect(ctx.destination);
+  for (const [freq, level] of [[988, 1], [1976, 0.35]] as const) {
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.value = freq;
+    g.gain.value = level;
+    o.connect(g);
+    g.connect(out);
+    o.start(now);
+    o.stop(now + 0.6);
+  }
+}

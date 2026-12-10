@@ -14,7 +14,7 @@ import type { TransportKind } from '../net/transport';
 import { makePerm, viewFor } from '../net/view';
 import type { PlayerView } from '../net/view';
 import { unlockAudio } from '../audio';
-import { play, playGroup, stopSfx, preload, wildSound, audioPrefs, saveAudioPrefs } from '../sounds';
+import { ding, play, playGroup, stopSfx, preload, wildSound, audioPrefs, saveAudioPrefs } from '../sounds';
 import { makeSaveFile, normalizeState, parseSaveFile, seatPlayers } from '../saves';
 import type { SaveFile } from '../saves';
 import { RULES_HTML } from './rules';
@@ -168,6 +168,7 @@ function refresh(opts: Parameters<Scene['render']>[2] = {}): void {
   // every table update passes through here (human, bot, remote or guest), so sounds never miss a move
   narrateFloating(s);
   narrateActs(s);
+  narrateTurn(s);
   document.documentElement.style.setProperty('--dur', (durOverride ?? 0.6 * speedMul()) + 's');
   document.documentElement.style.setProperty('--flip', 0.45 * speedMul() + 's');
   for (const id of [...ui.selected]) if (!s.hands[ui.human].includes(id)) ui.selected.delete(id);
@@ -424,6 +425,14 @@ async function playDeal(): Promise<void> {
 // ---------------------------------------------------------------- turn driver
 let lastTurnSig = '';
 let lastOutRound = -1;
+let turnSeen: { round: number; turn: number } | null = null;
+/** a little ding whenever the turn passes to the next player (the first look at a round is a silent baseline) */
+function narrateTurn(s: GameState): void {
+  if (ui.dealing || s.phase !== 'turn') return;
+  const prev = turnSeen && turnSeen.round === s.round ? turnSeen.turn : null;
+  turnSeen = { round: s.round, turn: s.turn };
+  if (prev !== null && prev !== s.turn) ding();
+}
 let actSeen: { round: number; log: number } | null = null;
 /** a card-down sound whenever cards land on the table (a play, a layoff, a swap, a Rummy or a discard); one tap per card, up to three */
 function narrateActs(s: GameState): void {
