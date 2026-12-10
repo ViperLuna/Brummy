@@ -56,6 +56,8 @@ export interface RenderOpts {
   holdRest?: boolean;
   /** the draw pile has slid to its spot; the future discard still sits on top of it */
   holdDiscard?: boolean;
+  /** riffle shuffle pose for the deck at the start of a deal: halves apart, then bridging together */
+  shuffle?: 'split' | 'bridge';
 }
 
 export interface Rect { x: number; y: number; w: number; h: number }
@@ -352,12 +354,29 @@ export class Scene {
       }
       const top = s.discard[s.discard.length - 1];
       const rest = new Set<number>([...s.draw, ...(top === undefined ? [] : [top])]);
+      const half = Math.ceil(poses.size / 2);
+      const unit = (spot.screen ? CWs : CW) * spot.scale;
+      let n = 0;
       for (const [id, pz] of poses) {
         if ((opts.holdRest || opts.holdDiscard) && !opts.allOnPile) {
           if (opts.holdDiscard ? id !== top : !rest.has(id)) continue;
         }
-        const z = id === top ? 1 + s.draw.length : pz.z < 150 ? pz.z : 1;
-        poses.set(id, { ...pz, x: spot.x, y: spot.y, rot: 0, scale: spot.scale, z, zone: 'draw', info: { zone: 'draw' }, opacity: 1, screen: spot.screen });
+        let z = id === top ? 1 + s.draw.length : pz.z < 150 ? pz.z : 1;
+        let dx = 0, dy = 0, rot = 0;
+        if (opts.allOnPile && opts.shuffle) {
+          const i = n++;
+          const left = i < half;
+          const j = left ? i : i - half;
+          if (opts.shuffle === 'split') {
+            dx = (left ? -1 : 1) * unit * 0.72; dy = (left ? 1 : -1) * unit * 0.05; rot = left ? -7 : 7;
+            z = 1 + j;
+          } else {
+            // bridging: the halves slide together and the cards alternate, left, right, left, right
+            dx = (left ? -1 : 1) * unit * 0.06; rot = left ? -1.5 : 1.5;
+            z = 1 + j * 2 + (left ? 0 : 1);
+          }
+        }
+        poses.set(id, { ...pz, x: spot.x + dx, y: spot.y + dy, rot, scale: spot.scale, z, zone: 'draw', info: { zone: 'draw' }, opacity: 1, screen: spot.screen });
       }
     }
 

@@ -159,10 +159,13 @@ function pauseAnim(ms = 150): void {
   noanimTimer = window.setTimeout(() => tableEl.classList.remove('noanim'), ms);
 }
 
+/** seconds for card moves while a shuffle phase runs (null = the normal animation speed) */
+let durOverride: number | null = null;
+
 function refresh(opts: Parameters<Scene['render']>[2] = {}): void {
   if (!state) return;
   const s = state;
-  document.documentElement.style.setProperty('--dur', 0.6 * speedMul() + 's');
+  document.documentElement.style.setProperty('--dur', (durOverride ?? 0.6 * speedMul()) + 's');
   document.documentElement.style.setProperty('--flip', 0.45 * speedMul() + 's');
   for (const id of [...ui.selected]) if (!s.hands[ui.human].includes(id)) ui.selected.delete(id);
   const mine = isHumanTurn();
@@ -312,9 +315,30 @@ async function playDeal(): Promise<void> {
   refresh({ allOnPile: true, pileAt: s.dealer });
   btnSkip.hidden = false;
   // let every card finish gathering into the dealer's deck before any card is dealt out
-  playGroup('shuffle');
   let skipped = await dealWait(680 * speedMul());
   if (tok !== botToken) { btnSkip.hidden = true; return; }
+  if (!skipped) {
+    // riffle shuffle, exactly as long as the shuffle sound (0.84s): split, bridge, square up
+    playGroup('shuffle');
+    try {
+      durOverride = 0.26;
+      refresh({ allOnPile: true, pileAt: s.dealer, shuffle: 'split' });
+      skipped = await dealWait(260);
+      if (tok !== botToken) { btnSkip.hidden = true; return; }
+      if (!skipped) {
+        durOverride = 0.36;
+        refresh({ allOnPile: true, pileAt: s.dealer, shuffle: 'bridge' });
+        skipped = await dealWait(360);
+        if (tok !== botToken) { btnSkip.hidden = true; return; }
+      }
+      if (!skipped) {
+        durOverride = 0.22;
+        refresh({ allOnPile: true, pileAt: s.dealer });
+        skipped = await dealWait(220);
+        if (tok !== botToken) { btnSkip.hidden = true; return; }
+      }
+    } finally { durOverride = null; }
+  }
 
   // Timeline: for each player, lay their face-up card, pause (the dealer "counts"),
   // then deal that many cards, then move on to the next player.
