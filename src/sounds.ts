@@ -24,12 +24,14 @@ for (const k of ['float_you', 'float_opponent', 'float_spectator']) FILES[k] = `
 for (const k of ['gameover_you', 'gameover_opponent', 'gameover_spectator']) FILES[k] = `audio/narration/${k}.mp3`;
 for (let i = 1; i <= 4; i++) FILES[`shuffle_${i}`] = `audio/sfx/shuffle_${i}.mp3`;
 for (let i = 1; i <= 3; i++) FILES[`lift_${i}`] = `audio/sfx/lift_${i}.mp3`;
+for (let i = 1; i <= 3; i++) FILES[`down_${i}`] = `audio/sfx/down_${i}.mp3`;
 FILES.rummy_called = 'audio/narration/rummy_called.mp3';
 
 /** Random-variant groups: `playGroup('shuffle')` plays one of these, never the same twice in a row. */
 const GROUPS: Record<string, string[]> = {
   shuffle: ['shuffle_1', 'shuffle_2', 'shuffle_3', 'shuffle_4'],
   lift: ['lift_1', 'lift_2', 'lift_3'],
+  down: ['down_1', 'down_2', 'down_3'],
 };
 /** Per-sound gain for files recorded quietly (shuffle clips peak around -20 dBFS, about 15 dB under the narration). */
 const GAIN: Record<string, number> = { shuffle_1: 3.2, shuffle_2: 3.2, shuffle_3: 3.2, shuffle_4: 3.2 };
@@ -71,6 +73,13 @@ export function preload(ids: string[] = Object.keys(FILES)): void { for (const i
 let voiceTail: Promise<void> = Promise.resolve();
 let voiceGen = 0;
 let current: AudioBufferSourceNode | null = null;
+const activeSfx = new Set<AudioBufferSourceNode>();
+
+/** Cut off any sound effects that are still playing (e.g. the shuffle when the deal is skipped). */
+export function stopSfx(): void {
+  for (const s of [...activeSfx]) { try { s.stop(); } catch { /* already ended */ } }
+  activeSfx.clear();
+}
 
 function start(buf: AudioBuffer, channel: Channel, gainMul = 1): Promise<void> {
   const ctx = audioContext();
@@ -81,8 +90,8 @@ function start(buf: AudioBuffer, channel: Channel, gainMul = 1): Promise<void> {
   const src = ctx.createBufferSource();
   src.buffer = buf;
   src.connect(gain);
-  if (channel === 'voice') current = src;
-  return new Promise((res) => { src.onended = () => { if (current === src) current = null; res(); }; src.start(0); });
+  if (channel === 'voice') current = src; else activeSfx.add(src);
+  return new Promise((res) => { src.onended = () => { if (current === src) current = null; activeSfx.delete(src); res(); }; src.start(0); });
 }
 
 /** Play a sound. Voice lines wait their turn; `interrupt` cuts off whatever narration is playing. */

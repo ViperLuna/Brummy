@@ -14,7 +14,7 @@ import type { TransportKind } from '../net/transport';
 import { makePerm, viewFor } from '../net/view';
 import type { PlayerView } from '../net/view';
 import { unlockAudio } from '../audio';
-import { play, playGroup, preload, wildSound, audioPrefs, saveAudioPrefs } from '../sounds';
+import { play, playGroup, stopSfx, preload, wildSound, audioPrefs, saveAudioPrefs } from '../sounds';
 import { makeSaveFile, normalizeState, parseSaveFile, seatPlayers } from '../saves';
 import type { SaveFile } from '../saves';
 import { RULES_HTML } from './rules';
@@ -338,6 +338,7 @@ async function playDeal(): Promise<void> {
         if (tok !== botToken) { btnSkip.hidden = true; return; }
       }
     } finally { durOverride = null; }
+    if (skipped) stopSfx(); // skipping the deal skips its sounds too
   }
 
   // Timeline: for each player, lay their face-up card, pause (the dealer "counts"),
@@ -367,11 +368,19 @@ async function playDeal(): Promise<void> {
   const revealAt = t + flight * 0.4;
   if (!skipped) {
     refresh({ delays, holdRest: true, pileAt: s.dealer });
+    // a card-down sound as each card lands (thinned so a quick deal doesn't turn into a buzz)
+    let lastKept = -1e9;
+    for (const at of [...delays.values()].map((d) => d + flight * 0.8).sort((a, b) => a - b)) {
+      if (at - lastKept < 55) continue;
+      lastKept = at;
+      window.setTimeout(() => { if (tok === botToken && ui.dealing && !skipped) playGroup('down'); }, at);
+    }
     skipped = await dealWait(revealAt);
     if (tok !== botToken) { btnSkip.hidden = true; return; }
   }
   if (!skipped) {
     ui.reveal.add(wildCard); // flip the dealer's last card: its rank is wild
+    playGroup('lift'); // card flipped over
     play(wildSound(s.wildRank), 'voice', true);
     announced = true;
     refresh({ holdRest: true, pileAt: s.dealer });
@@ -387,11 +396,13 @@ async function playDeal(): Promise<void> {
   if (!skipped) {
     // the deck slides to its spot, then the top card is drawn and turned up
     refresh({ holdDiscard: true });
+    playGroup('lift'); // the top card is turned up
     skipped = await dealWait(850 * mul);
     if (tok !== botToken) { btnSkip.hidden = true; return; }
   }
   btnSkip.hidden = true;
   if (skipped) {
+    stopSfx();
     pauseAnim(80);
     if (!announced) play(wildSound(s.wildRank), 'voice', true); // skipped before the reveal: still tell them what's wild
   }
@@ -410,6 +421,16 @@ async function playDeal(): Promise<void> {
 // ---------------------------------------------------------------- turn driver
 let lastTurnSig = '';
 let lastOutRound = -1;
+let actSeen: { round: number; log: number } | null = null;
+/** a card-down sound whenever cards land on the table (a play, a layoff, a swap, a Rummy or a discard); one tap per card, up to three */
+function narrateActs(s: GameState): void {
+  const prev = actSeen && actSeen.round === s.round ? actSeen.log : null;
+  actSeen = { round: s.round, log: s.log.length };
+  if (prev === null || s.log.length === prev || ui.dealing || !s.last) return;
+  if (!['meld', 'layoff', 'swap', 'discard', 'rummy'].includes(s.last.type)) return;
+  const n = Math.min(3, Math.max(1, s.last.cardIds.length));
+  for (let i = 0; i < n; i++) window.setTimeout(() => playGroup('down'), 380 * speedMul() + i * 70); // about when the cards land
+}
 let floatSeen: { round: number; floating: boolean[] } | null = null;
 /** narrate a player who has just started floating (laid down their whole hand); the first look at a round is only a baseline */
 function narrateFloating(s: GameState): void {
@@ -424,6 +445,7 @@ const CATCH_UP_GAP = 200;
 function next(): void {
   if (!state) return;
   narrateFloating(state);
+  narrateActs(state);
   if (state.lastCall) return; // the last-call timer decides what happens next
   if (state.phase === 'roundOver') {
     if (state.winner !== null && lastOutRound !== state.round) {
