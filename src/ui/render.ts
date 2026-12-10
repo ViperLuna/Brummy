@@ -70,6 +70,7 @@ export class Scene {
   zoneOf = new Map<number, ZoneInfo>();
   private prevZone = new Map<number, string>();
   private prevStamp = '';
+  private shuffleDelay = new Map<number, number>();
   CW = 60;
   CH = 84;
   meldRects = new Map<number, Rect>();
@@ -355,8 +356,10 @@ export class Scene {
       const top = s.discard[s.discard.length - 1];
       const rest = new Set<number>([...s.draw, ...(top === undefined ? [] : [top])]);
       const half = Math.ceil(poses.size / 2);
+      this.shuffleDelay.clear();
       const unit = (spot.screen ? CWs : CW) * spot.scale;
       let n = 0;
+      const sizeL = half, sizeR = poses.size - half;
       for (const [id, pz] of poses) {
         if ((opts.holdRest || opts.holdDiscard) && !opts.allOnPile) {
           if (opts.holdDiscard ? id !== top : !rest.has(id)) continue;
@@ -374,6 +377,9 @@ export class Scene {
             // bridging: the halves slide together and the cards alternate, left, right, left, right
             dx = (left ? -1 : 1) * unit * 0.06; rot = left ? -1.5 : 1.5;
             z = 1 + j * 2 + (left ? 0 : 1);
+            // the top few cards of each half peel off one at a time, left then right, so the riffle shows
+            const r = (left ? sizeL : sizeR) - 1 - j; // 0 = topmost
+            if (r < 8) this.shuffleDelay.set(id, (7 - r) * 28 + (left ? 0 : 14));
           }
         }
         poses.set(id, { ...pz, x: spot.x + dx, y: spot.y + dy, rot, scale: spot.scale, z, zone: 'draw', info: { zone: 'draw' }, opacity: 1, screen: spot.screen });
@@ -413,8 +419,8 @@ export class Scene {
       else if (info.zone === 'hand') up = (info.owner === h && !ui.spectate) || ui.showHands || over || ui.reveal.has(id);
       if (ui.reveal.has(id)) up = true;
       if (opts.allOnPile) up = false;
-      el.style.transitionDelay = (opts.delays?.get(id) ?? 0) + 'ms';
-      el.style.setProperty('--fdelay', (opts.delays?.get(id) ?? 0) + 'ms');
+      el.style.transitionDelay = (opts.delays?.get(id) ?? this.shuffleDelay.get(id) ?? 0) + 'ms';
+      el.style.setProperty('--fdelay', (opts.delays?.get(id) ?? this.shuffleDelay.get(id) ?? 0) + 'ms');
       const cx = p.screen ? p.x : cam.px + p.x * S;
       const cy = p.screen ? p.y : cam.py + p.y * S;
       const sc = p.screen ? p.scale : p.scale * k;

@@ -321,20 +321,20 @@ async function playDeal(): Promise<void> {
     // riffle shuffle, exactly as long as the shuffle sound (0.84s): split, bridge, square up
     playGroup('shuffle');
     try {
-      durOverride = 0.26;
+      durOverride = 0.22;
       refresh({ allOnPile: true, pileAt: s.dealer, shuffle: 'split' });
-      skipped = await dealWait(260);
+      skipped = await dealWait(220);
       if (tok !== botToken) { btnSkip.hidden = true; return; }
       if (!skipped) {
-        durOverride = 0.36;
+        durOverride = 0.2;
         refresh({ allOnPile: true, pileAt: s.dealer, shuffle: 'bridge' });
-        skipped = await dealWait(360);
+        skipped = await dealWait(420);
         if (tok !== botToken) { btnSkip.hidden = true; return; }
       }
       if (!skipped) {
-        durOverride = 0.22;
+        durOverride = 0.2;
         refresh({ allOnPile: true, pileAt: s.dealer });
-        skipped = await dealWait(220);
+        skipped = await dealWait(200);
         if (tok !== botToken) { btnSkip.hidden = true; return; }
       }
     } finally { durOverride = null; }
