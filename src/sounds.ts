@@ -25,6 +25,7 @@ for (const k of ['gameover_you', 'gameover_opponent', 'gameover_spectator']) FIL
 for (let i = 1; i <= 4; i++) FILES[`shuffle_${i}`] = `audio/sfx/shuffle_${i}.mp3`;
 for (let i = 1; i <= 3; i++) FILES[`lift_${i}`] = `audio/sfx/lift_${i}.mp3`;
 for (let i = 1; i <= 3; i++) FILES[`down_${i}`] = `audio/sfx/down_${i}.mp3`;
+for (let i = 1; i <= 6; i++) FILES[`player_${i}`] = `audio/narration/player_${i}.mp3`;
 FILES.rummy_called = 'audio/narration/rummy_called.mp3';
 
 /** Random-variant groups: `playGroup('shuffle')` plays one of these, never the same twice in a row. */
