@@ -26,6 +26,9 @@ for (let i = 1; i <= 4; i++) FILES[`shuffle_${i}`] = `audio/sfx/shuffle_${i}.mp3
 for (let i = 1; i <= 3; i++) FILES[`lift_${i}`] = `audio/sfx/lift_${i}.mp3`;
 for (let i = 1; i <= 3; i++) FILES[`down_${i}`] = `audio/sfx/down_${i}.mp3`;
 for (let i = 1; i <= 6; i++) FILES[`player_${i}`] = `audio/narration/player_${i}.mp3`;
+FILES.has_won_the_game = 'audio/narration/has_won_the_game.mp3';
+FILES.is_dealing = 'audio/narration/is_dealing.mp3';
+FILES.is_floating = 'audio/narration/is_floating.mp3';
 FILES.has_gone_out = 'audio/narration/has_gone_out.mp3';
 FILES.went_out_cold = 'audio/narration/went_out_cold.mp3';
 FILES.has_called_rummy = 'audio/narration/has_called_rummy.mp3';
@@ -40,6 +43,8 @@ const GROUPS: Record<string, string[]> = {
 /** Per-sound gain for files recorded quietly (shuffle clips peak around -20 dBFS, about 15 dB under the narration). */
 const GAIN: Record<string, number> = { shuffle_1: 3.2, shuffle_2: 3.2, shuffle_3: 3.2, shuffle_4: 3.2 };
 const lastPick = new Map<string, string>();
+/** a few narration clips were generated quieter than the rest (about -23/-24 LUFS vs -21): bring them level */
+const VOICE_GAIN: Record<string, number> = { is_dealing: 1.33, is_floating: 1.41 };
 
 /** Narration for "<rank>s are wild" (rank 1..13). */
 export const wildSound = (rank: number): string => `wild_${RANK_NAMES[rank - 1]}`;
@@ -150,7 +155,7 @@ export function play(id: string, channel: Channel = 'voice', interrupt = false):
   voiceTail = voiceTail.then(async () => {
     // don't let a stalled download hold up every line queued behind it: give up on this one after 4s
     const b = await Promise.race([load(id), new Promise<null>((res) => window.setTimeout(() => res(null), 4000))]);
-    if (b && gen === voiceGen && !audioPrefs.muted) await start(b, 'voice');
+    if (b && gen === voiceGen && !audioPrefs.muted) await start(b, 'voice', VOICE_GAIN[id] ?? 1);
   });
 }
 
@@ -247,11 +252,15 @@ export function playSentence(ids: string[], opts: { fallback?: string; interrupt
     gain.connect(ctx.destination);
     let when = ctx.currentTime + 0.02;
     let lastSrc: AudioBufferSourceNode | null = null;
+    let pi = 0;
     for (const b of bufs as AudioBuffer[]) {
       const tr = trimOf(b);
       const src = ctx.createBufferSource();
       src.buffer = b;
-      src.connect(gain);
+      const pg = ctx.createGain();
+      pg.gain.value = VOICE_GAIN[ids[pi++]] ?? 1;
+      src.connect(pg);
+      pg.connect(gain);
       liveVoice.add(src);
       src.onended = () => liveVoice.delete(src);
       src.start(when, tr.start, tr.dur);

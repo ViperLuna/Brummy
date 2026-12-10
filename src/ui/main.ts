@@ -311,6 +311,7 @@ async function playDeal(): Promise<void> {
   ui.dealing = true;
   ui.wildShown = false;
   let announced = false;
+  sayPlayer(s.dealer, 'is_dealing');
   ui.selected.clear();
   const wildCard = s.dealOrder[s.dealOrder.length - 1].card;
   // Everyone's first card is dealt face-up; the dealer's last card stays hidden until the wild reveal.
@@ -407,7 +408,7 @@ async function playDeal(): Promise<void> {
   if (skipped) {
     stopSfx();
     pauseAnim(80);
-    if (!announced) play(wildSound(s.wildRank), 'voice', true); // skipped before the reveal: still tell them what's wild
+    if (!announced) play(wildSound(s.wildRank), 'voice'); // skipped before the reveal: still tell them what's wild (after any line already speaking)
   }
   if (!skipped) playGroup('lift'); // the top card of the deck is turned up to start the discard pile
   ui.reveal = new Set();
@@ -456,7 +457,7 @@ function narrateFloating(s: GameState): void {
   floatSeen = { round: s.round, floating: [...s.floating] };
   if (!prev) return;
   const p = s.floating.findIndex((f, i) => f && !prev[i]);
-  if (p >= 0) play(ui.spectate ? 'float_spectator' : p === ui.human ? 'float_you' : 'float_opponent');
+  if (p >= 0) sayPlayer(p, 'is_floating', ui.spectate ? 'float_spectator' : p === ui.human ? 'float_you' : 'float_opponent');
 }
 /** going out while trailing the leader by up to this many points = "catching up"; more = "keep pushing" */
 const CATCH_UP_GAP = 200;
@@ -466,7 +467,7 @@ function next(): void {
   if (state.phase === 'roundOver') {
     if (state.winner !== null && lastOutRound !== state.round) {
       lastOutRound = state.round;
-      if (state.gameWinner !== null) play(ui.spectate ? 'gameover_spectator' : state.gameWinner === ui.human ? 'gameover_you' : 'gameover_opponent');
+      if (state.gameWinner !== null) sayPlayer(state.gameWinner, 'has_won_the_game', ui.spectate ? 'gameover_spectator' : state.gameWinner === ui.human ? 'gameover_you' : 'gameover_opponent');
       else if (state.outCold) sayPlayer(state.winner, 'went_out_cold', ui.spectate ? 'cold_spectator' : state.winner === ui.human ? 'cold_you' : 'cold_opponent');
       else if (ui.spectate) sayPlayer(state.winner, 'has_gone_out', 'round_over');
       else if (state.winner !== ui.human) sayPlayer(state.winner, 'has_gone_out', 'opponent_out');
