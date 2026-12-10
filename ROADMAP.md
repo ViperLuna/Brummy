@@ -92,3 +92,4 @@ Rules engine, 3-level bots, animated table, settings, rules page, autosave/expor
 - Preload policy: `preload()` loads all sfx immediately; narration trickles in one file at a time after ~1.5s (your_turn and rummy_called first); anything not yet loaded loads on demand. Revisit if the narration set gets large (consider per-voice preload / lazy by category).
 - Sound loading failsafe: 404 = remembered as missing (silent); network/decode failure is not cached, so `preload()` retries failed narration (up to 3 background passes, 8s/16s apart) and `play()` retries on demand.
 - Narration queue gives up on a line that takes >4s to load (the download keeps going in the background and is cached for next time).
+- Card-down timing: the card move uses cubic-bezier(.22,.75,.25,1), which looks finished at ~55% of --dur, so deal/play sounds fire at 0.55 x flight (was 0.8, felt late).

@@ -370,7 +370,7 @@ async function playDeal(): Promise<void> {
     refresh({ delays, holdRest: true, pileAt: s.dealer });
     // a card-down sound as each card lands (thinned so a quick deal doesn't turn into a buzz)
     let lastKept = -1e9;
-    for (const at of [...delays.values()].map((d) => d + flight * 0.8).sort((a, b) => a - b)) {
+    for (const at of [...delays.values()].map((d) => d + flight * 0.55).sort((a, b) => a - b)) {
       if (at - lastKept < 55) continue;
       lastKept = at;
       window.setTimeout(() => { if (tok === botToken && ui.dealing && !skipped) playGroup('down'); }, at);
@@ -430,7 +430,7 @@ function narrateActs(s: GameState): void {
   if (s.last.type === 'draw' || s.last.type === 'take' || s.last.type === 'swap') { playGroup('lift'); return; } // picking a card up: the pile, the fan, or a wild swapped into your hand
   if (!['meld', 'layoff', 'swap', 'discard', 'rummy'].includes(s.last.type)) return;
   const n = Math.min(3, Math.max(1, s.last.cardIds.length));
-  for (let i = 0; i < n; i++) window.setTimeout(() => playGroup('down'), 380 * speedMul() + i * 70); // about when the cards land
+  for (let i = 0; i < n; i++) window.setTimeout(() => playGroup('down'), 330 * speedMul() + i * 70); // when the cards visibly land (the move eases in, so ~55% of its time)
 }
 let floatSeen: { round: number; floating: boolean[] } | null = null;
 /** narrate a player who has just started floating (laid down their whole hand); the first look at a round is only a baseline */
