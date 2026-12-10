@@ -400,7 +400,6 @@ async function playDeal(): Promise<void> {
   if (!skipped) {
     // the deck slides to its spot, then the top card is drawn and turned up
     refresh({ holdDiscard: true });
-    playGroup('lift'); // the top card is turned up
     skipped = await dealWait(850 * mul);
     if (tok !== botToken) { btnSkip.hidden = true; return; }
   }
@@ -410,6 +409,7 @@ async function playDeal(): Promise<void> {
     pauseAnim(80);
     if (!announced) play(wildSound(s.wildRank), 'voice', true); // skipped before the reveal: still tell them what's wild
   }
+  if (!skipped) playGroup('lift'); // the top card of the deck is turned up to start the discard pile
   ui.reveal = new Set();
   ui.dealing = false;
   ui.wildShown = true;
