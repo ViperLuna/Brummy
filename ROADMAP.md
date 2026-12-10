@@ -95,3 +95,4 @@ Rules engine, 3-level bots, animated table, settings, rules page, autosave/expor
 - Card-down timing: the card move uses cubic-bezier(.22,.75,.25,1), which looks finished at ~55% of --dur, so deal/play sounds fire at 0.55 x flight (was 0.8, felt late).
 - Bug fixed: bots only called next() at the end of a whole turn, so per-move sounds (card pickups/placements, float narration) were missed for bot moves/spectating. `narrateFloating`/`narrateActs` now run from `refresh()`, which every state change goes through.
 - Turn ding: `ding()` in sounds.ts is a synthesized bell (no file); `narrateTurn` in main.ts plays it when `state.turn` changes. Replace with a recorded file if the owner sends one.
+- `playGroup('lift')` ignores a second pick-up sound within 140ms (safety net so several cards taken at once can never stack into overlapping sounds). Down sounds are deliberately NOT limited: melds cascade one tap per card.

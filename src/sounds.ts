@@ -150,9 +150,15 @@ export function play(id: string, channel: Channel = 'voice', interrupt = false):
 }
 
 /** Play one random variant from a group (sound effects channel). */
+const lastPlayed = new Map<string, number>();
+/** pick-up sounds closer together than this count as one (several cards taken at once = one sound) */
+const MIN_GAP: Record<string, number> = { lift: 140 };
 export function playGroup(group: string): void {
   const ids = GROUPS[group];
   if (!ids?.length) return;
+  const now = performance.now();
+  if (now - (lastPlayed.get(group) ?? -1e9) < (MIN_GAP[group] ?? 0)) return;
+  lastPlayed.set(group, now);
   const pool = ids.length > 1 ? ids.filter((i) => i !== lastPick.get(group)) : ids;
   const id = pool[Math.floor(Math.random() * pool.length)];
   lastPick.set(group, id);
