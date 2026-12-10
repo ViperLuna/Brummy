@@ -1,0 +1,16 @@
+{
+  "name": "Beast Rummy (Brummy)",
+  "short_name": "Brummy",
+  "description": "Beast Rummy: a Rummy card game with wild cards, bots and online play.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#082a20",
+  "theme_color": "#0d3b2e",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

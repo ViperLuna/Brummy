@@ -1066,6 +1066,7 @@ function showMenu(): void {
       ${role === 'solo' ? '<button id="mNew">New game…</button>' : ''}
       <button id="mOnline">${role === 'solo' ? 'Play online…' : 'Online game…'}</button>
       <button id="mRules">How to play</button>
+      ${installPrompt ? '<button id="mInstall">Install app</button>' : ''}
       <button id="mExport" ${hasGame ? '' : 'disabled'}>Export save file</button>
       ${role === 'solo' ? '<button id="mImport">Import save file</button>' : ''}
     </div>
@@ -1092,6 +1093,8 @@ function showMenu(): void {
   if (mNew) mNew.onclick = () => showSettings();
   sh.querySelector<HTMLElement>('#mOnline')!.onclick = () => (role === 'solo' ? showOnline() : showOnlineStatus());
   sh.querySelector<HTMLElement>('#mRules')!.onclick = () => showRules();
+  const mInstall = sh.querySelector<HTMLElement>('#mInstall');
+  if (mInstall) mInstall.onclick = () => { const e = installPrompt; installPrompt = null; void e?.prompt(); hideModal(); };
   sh.querySelector<HTMLElement>('#mExport')!.onclick = () => {
     if (!state) return;
     if (role === 'guest') { toast("Only the host can export an online game.", true); return; }
@@ -1861,6 +1864,16 @@ function endOnline(): void {
       go.addEventListener('click', () => { unlockAudio(); preload(); close(); });
     }
   }
+}
+
+// ---------------------------------------------------------------- install as an app (PWA)
+interface InstallPromptEvent extends Event { prompt(): Promise<void> }
+let installPrompt: InstallPromptEvent | null = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e as InstallPromptEvent; });
+window.addEventListener('appinstalled', () => { installPrompt = null; });
+// the service worker lets the installed app start (and play solo) with no connection after the first visit
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(() => { /* not available here: the app works without it */ }); });
 }
 
 // ---------------------------------------------------------------- boot
