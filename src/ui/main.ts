@@ -809,6 +809,7 @@ window.addEventListener('pointermove', (e) => {
       if (ui.sort !== 'custom') ui.customOrder = scene.displayedHand(state!, ui);
       ui.sort = 'custom';
       ui.drag = { id: dragCand.id, x: p.x, y: p.y };
+      playGroup('lift'); // picked up
       suppressClick = true;
       closeChooser();
     }
@@ -840,6 +841,7 @@ const endPtr = (e: PointerEvent) => {
   pts.delete(e.pointerId);
   if (ui.drag) {
     ui.drag = null;
+    playGroup('lift'); // set back down
     saveOrder();
     if (state) refresh();
   }
