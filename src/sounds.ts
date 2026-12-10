@@ -143,7 +143,8 @@ export function play(id: string, channel: Channel = 'voice', interrupt = false):
   if (interrupt) { voiceGen++; try { current?.stop(); } catch { /* already ended */ } voiceTail = Promise.resolve(); }
   const gen = voiceGen;
   voiceTail = voiceTail.then(async () => {
-    const b = await load(id);
+    // don't let a stalled download hold up every line queued behind it: give up on this one after 4s
+    const b = await Promise.race([load(id), new Promise<null>((res) => window.setTimeout(() => res(null), 4000))]);
     if (b && gen === voiceGen && !audioPrefs.muted) await start(b, 'voice');
   });
 }
