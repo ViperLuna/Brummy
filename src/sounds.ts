@@ -67,8 +67,27 @@ function load(id: string): Promise<AudioBuffer | null> {
   return p;
 }
 
-/** Start fetching sounds ahead of time (call after the splash unlock). */
-export function preload(ids: string[] = Object.keys(FILES)): void { for (const id of ids) void load(id); }
+/**
+ * Get sounds ready ahead of time (call after the splash unlock).
+ * Sound effects are tiny and must play the instant they're triggered, so they load right away, together.
+ * Narration is bigger and there will be a lot of it, so it trickles in afterwards, one file at a time,
+ * and never competes with the game itself loading. A narration line that's needed before it has arrived
+ * simply loads on demand (the browser has usually cached it by then).
+ */
+export function preload(): void {
+  const ids = Object.keys(FILES);
+  for (const id of ids.filter((i) => FILES[i].includes('/sfx/'))) void load(id);
+  const voices = ids.filter((i) => !FILES[i].includes('/sfx/'));
+  // the lines that come up every game first, then the rest
+  const first = ['your_turn', 'rummy_called'];
+  voices.sort((a, b) => Number(first.includes(b)) - Number(first.includes(a)));
+  let k = 0;
+  const next = (): void => {
+    if (k >= voices.length) return;
+    void load(voices[k++]).then(() => window.setTimeout(next, 60));
+  };
+  window.setTimeout(next, 1500);
+}
 
 let voiceTail: Promise<void> = Promise.resolve();
 let voiceGen = 0;

@@ -89,3 +89,4 @@ Rules engine, 3-level bots, animated table, settings, rules page, autosave/expor
 - `down_1..3` (trimmed + leveled ~ -10 dBFS): group `down` plays as each card lands during the deal (thinned to >=55ms apart) and after any meld/layoff/swap/Rummy/discard (`narrateActs`, up to 3 taps per action). `lift` also plays for card flips: the wild reveal and the top-card turn-up at deal end.
 - `lift` also plays whenever anyone draws from the pile or takes from the discard fan (`narrateActs`).
 - Swapping a wild plays the `lift` (pickup) sound, not `down`.
+- Preload policy: `preload()` loads all sfx immediately; narration trickles in one file at a time after ~1.5s (your_turn and rummy_called first); anything not yet loaded loads on demand. Revisit if the narration set gets large (consider per-voice preload / lazy by category).
