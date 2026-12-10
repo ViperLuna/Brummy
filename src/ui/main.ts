@@ -14,11 +14,11 @@ import type { TransportKind } from '../net/transport';
 import { makePerm, viewFor } from '../net/view';
 import type { PlayerView } from '../net/view';
 import { unlockAudio } from '../audio';
-import { ding, play, playGroup, stopSfx, preload, wildSound, audioPrefs, saveAudioPrefs } from '../sounds';
+import { ding, play, playGroup, playSentence, stopSfx, preload, wildSound, audioPrefs, saveAudioPrefs } from '../sounds';
 import { makeSaveFile, normalizeState, parseSaveFile, seatPlayers } from '../saves';
 import type { SaveFile } from '../saves';
 import { RULES_HTML } from './rules';
-import { Scene, escapeHtml } from './render';
+import { Scene, playerNo, escapeHtml } from './render';
 import type { UIState } from './render';
 
 const SAVE_KEY = 'brummy.save.v1';
@@ -425,6 +425,11 @@ async function playDeal(): Promise<void> {
 // ---------------------------------------------------------------- turn driver
 let lastTurnSig = '';
 let lastOutRound = -1;
+/** "Player N" + an action clip, as one sentence. Everyone (including you) is called by their player number. */
+function sayPlayer(seat: number, action: string, fallback?: string): void {
+  if (!state) return;
+  playSentence([`player_${playerNo(state.config.players.length, seat)}`, action], { fallback });
+}
 let turnSeen: { round: number; turn: number } | null = null;
 /** a little ding whenever the turn passes to the next player (the first look at a round is a silent baseline) */
 function narrateTurn(s: GameState): void {
@@ -596,7 +601,7 @@ function doRummy(player: number, o: RummyOption): boolean {
   const res = applyAction(state, { type: 'rummy', player, cardId: o.cardId, meldId: o.meldId, optionKey: o.optionKey });
   if (!res.ok) { toast(res.error, true); refresh(); return false; }
   pauseUntil = Date.now() + 900 * speedMul();
-  play('rummy_called');
+  sayPlayer(player, 'has_called_rummy', 'rummy_called');
   toast(!ui.spectate && player === ui.human ? `Rummy! You took the ${cardName(o.cardId)}.` : `${pname(player)} called Rummy! (${cardName(o.cardId)})`);
   save();
   refresh();
@@ -1591,7 +1596,7 @@ function applyRemote(seat: number, a: Action): void {
   if (!state) return;
   const res = applyAction(state, a);
   if (!res.ok) { hostSes?.sendError(seat, res.error); return; }
-  if (a.type === 'rummy') { pauseUntil = Date.now() + 900 * speedMul(); play('rummy_called'); toast(`${pname(seat)} called Rummy!`); }
+  if (a.type === 'rummy') { pauseUntil = Date.now() + 900 * speedMul(); sayPlayer(seat, 'has_called_rummy', 'rummy_called'); toast(`${pname(seat)} called Rummy!`); }
   save();
   refresh();
   next();
@@ -1788,7 +1793,7 @@ function applyView(v: PlayerView, deal: boolean): void {
   ui.showHands = false;
   if (guestLobbyOpen || joinWaitOpen) { guestLobbyOpen = false; joinWaitOpen = false; hideModal(); }
   if (sameRound && prev) {
-    if (state.log.slice(prev.log.length).some((l) => /called Rummy/.test(l))) play('rummy_called');
+    if (state.log.slice(prev.log.length).some((l) => /called Rummy/.test(l)) && state.last?.type === 'rummy') sayPlayer(state.last.player, 'has_called_rummy', 'rummy_called');
     for (const line of state.log.slice(prev.log.length).filter((l) => /Rummy|floating|Last call|swapped/.test(l)).slice(-2)) toast(line);
   }
   if (deal) { roundModalDismissed = false; hideModal(); void playDeal(); return; }
@@ -1876,4 +1881,4 @@ window.requestAnimationFrame(() => {
 });
 
 // handy for debugging from the console
-(window as unknown as { brummy: unknown }).brummy = { get state() { return state; }, get role() { return role; }, get hold() { return [...holdSeats]; }, isWildCard, enumeratePlays, refresh: () => refresh() };
+(window as unknown as { brummy: unknown }).brummy = { get state() { return state; }, get role() { return role; }, get hold() { return [...holdSeats]; }, isWildCard, enumeratePlays, refresh: () => refresh(), say: sayPlayer };

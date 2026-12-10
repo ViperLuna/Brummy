@@ -26,6 +26,7 @@ for (let i = 1; i <= 4; i++) FILES[`shuffle_${i}`] = `audio/sfx/shuffle_${i}.mp3
 for (let i = 1; i <= 3; i++) FILES[`lift_${i}`] = `audio/sfx/lift_${i}.mp3`;
 for (let i = 1; i <= 3; i++) FILES[`down_${i}`] = `audio/sfx/down_${i}.mp3`;
 for (let i = 1; i <= 6; i++) FILES[`player_${i}`] = `audio/narration/player_${i}.mp3`;
+FILES.has_called_rummy = 'audio/narration/has_called_rummy.mp3';
 FILES.rummy_called = 'audio/narration/rummy_called.mp3';
 
 /** Random-variant groups: `playGroup('shuffle')` plays one of these, never the same twice in a row. */
@@ -112,7 +113,8 @@ export function preload(): void {
 
 let voiceTail: Promise<void> = Promise.resolve();
 let voiceGen = 0;
-let current: AudioBufferSourceNode | null = null;
+const liveVoice = new Set<AudioBufferSourceNode>();
+function stopVoice(): void { for (const s of [...liveVoice]) { try { s.stop(); } catch { /* already ended */ } } liveVoice.clear(); }
 const activeSfx = new Set<AudioBufferSourceNode>();
 
 /** Cut off any sound effects that are still playing (e.g. the shuffle when the deal is skipped). */
@@ -130,8 +132,8 @@ function start(buf: AudioBuffer, channel: Channel, gainMul = 1): Promise<void> {
   const src = ctx.createBufferSource();
   src.buffer = buf;
   src.connect(gain);
-  if (channel === 'voice') current = src; else activeSfx.add(src);
-  return new Promise((res) => { src.onended = () => { if (current === src) current = null; activeSfx.delete(src); res(); }; src.start(0); });
+  if (channel === 'voice') liveVoice.add(src); else activeSfx.add(src);
+  return new Promise((res) => { src.onended = () => { liveVoice.delete(src); activeSfx.delete(src); res(); }; src.start(0); });
 }
 
 /** Play a sound. Voice lines wait their turn; `interrupt` cuts off whatever narration is playing. */
@@ -141,7 +143,7 @@ export function play(id: string, channel: Channel = 'voice', interrupt = false):
   if (!ctx) return;
   if (ctx.state === 'suspended') void ctx.resume();
   if (channel === 'sfx') { void load(id).then((b) => { if (b) void start(b, 'sfx', GAIN[id] ?? 1); }); return; }
-  if (interrupt) { voiceGen++; try { current?.stop(); } catch { /* already ended */ } voiceTail = Promise.resolve(); }
+  if (interrupt) { voiceGen++; stopVoice(); voiceTail = Promise.resolve(); }
   const gen = voiceGen;
   voiceTail = voiceTail.then(async () => {
     // don't let a stalled download hold up every line queued behind it: give up on this one after 4s
@@ -191,4 +193,74 @@ export function ding(): void {
     o.start(now);
     o.stop(now + 0.6);
   }
+}
+
+// ---- composed sentences ("Player 3" + "has called Rummy") ----------------------------------------------
+
+/** Where the actual speech starts and ends inside a decoded clip (its leading/trailing quiet is skipped). */
+const trims = new WeakMap<AudioBuffer, { start: number; dur: number }>();
+function trimOf(buf: AudioBuffer): { start: number; dur: number } {
+  let r = trims.get(buf);
+  if (r) return r;
+  const n = buf.length;
+  const thr = 0.006; // about -44 dBFS
+  let first = n, last = -1;
+  for (let c = 0; c < buf.numberOfChannels; c++) {
+    const d = buf.getChannelData(c);
+    for (let i = 0; i < n; i++) if (Math.abs(d[i]) > thr) { if (i < first) first = i; break; }
+    for (let i = n - 1; i >= 0; i--) if (Math.abs(d[i]) > thr) { if (i > last) last = i; break; }
+  }
+  if (last < 0) r = { start: 0, dur: buf.duration };
+  else {
+    const pad = 0.012 * buf.sampleRate; // a hair of breathing room so nothing is clipped
+    const s = Math.max(0, first - pad), e = Math.min(n, last + pad);
+    r = { start: s / buf.sampleRate, dur: (e - s) / buf.sampleRate };
+  }
+  trims.set(buf, r);
+  return r;
+}
+
+/** Seconds of silence between the pieces of a sentence: about the length of a natural breath-less join. */
+const JOIN_GAP = 0.05;
+
+/**
+ * Say several clips as one sentence: each clip's leading/trailing quiet is cut (in memory; the files are untouched)
+ * and every piece is scheduled on the audio clock to start exactly where the previous one ends.
+ * If any piece can't be loaded, `fallback` (a single complete line) is played instead, or nothing.
+ */
+export function playSentence(ids: string[], opts: { fallback?: string; interrupt?: boolean } = {}): void {
+  if (audioPrefs.muted || audioPrefs.voice <= 0) return;
+  const ctx = audioContext();
+  if (!ctx) return;
+  if (ctx.state === 'suspended') void ctx.resume();
+  if (opts.interrupt) { voiceGen++; stopVoice(); voiceTail = Promise.resolve(); }
+  const gen = voiceGen;
+  voiceTail = voiceTail.then(async () => {
+    const timeout = new Promise<null>((res) => window.setTimeout(() => res(null), 4000));
+    const bufs = await Promise.race([Promise.all(ids.map((id) => load(id))), timeout]);
+    if (gen !== voiceGen || audioPrefs.muted) return;
+    if (!bufs || bufs.some((b) => !b)) { if (opts.fallback) await playNow(opts.fallback, gen); return; }
+    const gain = ctx.createGain();
+    gain.gain.value = audioPrefs.voice;
+    gain.connect(ctx.destination);
+    let when = ctx.currentTime + 0.02;
+    let lastSrc: AudioBufferSourceNode | null = null;
+    for (const b of bufs as AudioBuffer[]) {
+      const tr = trimOf(b);
+      const src = ctx.createBufferSource();
+      src.buffer = b;
+      src.connect(gain);
+      liveVoice.add(src);
+      src.onended = () => liveVoice.delete(src);
+      src.start(when, tr.start, tr.dur);
+      when += tr.dur + JOIN_GAP;
+      lastSrc = src;
+    }
+    if (lastSrc) { const l = lastSrc; await new Promise<void>((res) => { l.onended = () => { liveVoice.delete(l); res(); }; }); }
+  });
+}
+
+async function playNow(id: string, gen: number): Promise<void> {
+  const b = await load(id);
+  if (b && gen === voiceGen && !audioPrefs.muted) await start(b, 'voice');
 }
