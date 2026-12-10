@@ -49,6 +49,8 @@ button.primary:hover:not(:disabled) { filter: brightness(1.08); }
 .ph { display: flex; align-items: center; gap: .5em; font-size: calc(12px * var(--inv)); padding: .25em .65em; border-radius: 10px; width: max-content; max-width: 100%; }
 .panel.opp .ph { width: 100%; }
 .ph .dot { width: .85em; height: .85em; border-radius: 50%; background: var(--pc); flex: none; }
+.ph .pn { flex: none; font-size: .78em; font-weight: 800; letter-spacing: .06em; padding: .1em .5em; border-radius: 6px; background: rgba(255,255,255,.1); color: #cfe9dd; }
+@media (max-width: 640px) { .ph .pn .long { display: none; } .ph .pn::before { content: 'P'; } }
 .ph .nm { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ph .sc { margin-left: auto; font-variant-numeric: tabular-nums; color: #d6efe4; }
 .ph .sc.neg { color: #ff9c9c; }

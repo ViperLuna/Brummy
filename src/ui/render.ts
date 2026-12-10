@@ -42,6 +42,13 @@ export interface ZoneInfo {
   slot?: number;
 }
 
+/**
+ * The number the narrator (and the table) calls a seat: the seats after the host are Player 1, 2, 3 ... in
+ * order, and the host (seat 0) is the last number, equal to how many players are in the game.
+ * Every device uses the same numbers.
+ */
+export function playerNo(playerCount: number, seat: number): number { return seat === 0 ? playerCount : seat; }
+
 export interface RenderOpts {
   delays?: Map<number, number>;
   /** put every card on the deck (start of a deal) */
@@ -498,7 +505,7 @@ export class Scene {
       if (s.floating[p]) badges.push('<b class="b float">Floating</b>');
       if (s.phase === 'roundOver' && s.winner === p) badges.push('<b class="b win">Out!</b>');
       const total = s.totals[p];
-      d.innerHTML = `<div class="ph"><span class="dot"></span><span class="nm">${escapeHtml(pc.name)}</span>${badges.join('')}<span class="sc ${total < 0 ? 'neg' : ''}">${total} pts</span><span class="cnt">${s.hands[p].length} 🂠</span></div>`;
+      d.innerHTML = `<div class="ph"><span class="dot"></span><span class="nm">${escapeHtml(pc.name)}</span><span class="pn" title="The narrator calls this seat Player ${playerNo(s.config.players.length, p)}"><span class="long">PLAYER </span>${playerNo(s.config.players.length, p)}</span>${badges.join('')}<span class="sc ${total < 0 ? 'neg' : ''}">${total} pts</span><span class="cnt">${s.hands[p].length} 🂠</span></div>`;
       if (p !== h) d.classList.add('opp');
       this.zonesLayer.appendChild(d);
     }
