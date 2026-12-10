@@ -22,7 +22,14 @@ for (const k of ['out_tied', 'out_leading', 'out_catching_up', 'out_behind']) FI
 for (const k of ['cold_you', 'cold_opponent', 'cold_spectator']) FILES[k] = `audio/narration/${k}.mp3`;
 for (const k of ['float_you', 'float_opponent', 'float_spectator']) FILES[k] = `audio/narration/${k}.mp3`;
 for (const k of ['gameover_you', 'gameover_opponent', 'gameover_spectator']) FILES[k] = `audio/narration/${k}.mp3`;
+for (let i = 1; i <= 4; i++) FILES[`shuffle_${i}`] = `audio/sfx/shuffle_${i}.mp3`;
 FILES.rummy_called = 'audio/narration/rummy_called.mp3';
+
+/** Random-variant groups: `playGroup('shuffle')` plays one of these, never the same twice in a row. */
+const GROUPS: Record<string, string[]> = { shuffle: ['shuffle_1', 'shuffle_2', 'shuffle_3', 'shuffle_4'] };
+/** Per-sound gain for files recorded quietly (shuffle clips peak around -20 dBFS, about 15 dB under the narration). */
+const GAIN: Record<string, number> = { shuffle_1: 3.2, shuffle_2: 3.2, shuffle_3: 3.2, shuffle_4: 3.2 };
+const lastPick = new Map<string, string>();
 
 /** Narration for "<rank>s are wild" (rank 1..13). */
 export const wildSound = (rank: number): string => `wild_${RANK_NAMES[rank - 1]}`;
@@ -61,11 +68,11 @@ let voiceTail: Promise<void> = Promise.resolve();
 let voiceGen = 0;
 let current: AudioBufferSourceNode | null = null;
 
-function start(buf: AudioBuffer, channel: Channel): Promise<void> {
+function start(buf: AudioBuffer, channel: Channel, gainMul = 1): Promise<void> {
   const ctx = audioContext();
   if (!ctx) return Promise.resolve();
   const gain = ctx.createGain();
-  gain.gain.value = audioPrefs[channel];
+  gain.gain.value = audioPrefs[channel] * gainMul;
   gain.connect(ctx.destination);
   const src = ctx.createBufferSource();
   src.buffer = buf;
@@ -80,11 +87,21 @@ export function play(id: string, channel: Channel = 'voice', interrupt = false):
   const ctx = audioContext();
   if (!ctx) return;
   if (ctx.state === 'suspended') void ctx.resume();
-  if (channel === 'sfx') { void load(id).then((b) => { if (b) void start(b, 'sfx'); }); return; }
+  if (channel === 'sfx') { void load(id).then((b) => { if (b) void start(b, 'sfx', GAIN[id] ?? 1); }); return; }
   if (interrupt) { voiceGen++; try { current?.stop(); } catch { /* already ended */ } voiceTail = Promise.resolve(); }
   const gen = voiceGen;
   voiceTail = voiceTail.then(async () => {
     const b = await load(id);
     if (b && gen === voiceGen && !audioPrefs.muted) await start(b, 'voice');
   });
+}
+
+/** Play one random variant from a group (sound effects channel). */
+export function playGroup(group: string): void {
+  const ids = GROUPS[group];
+  if (!ids?.length) return;
+  const pool = ids.length > 1 ? ids.filter((i) => i !== lastPick.get(group)) : ids;
+  const id = pool[Math.floor(Math.random() * pool.length)];
+  lastPick.set(group, id);
+  play(id, 'sfx');
 }

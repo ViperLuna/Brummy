@@ -14,7 +14,7 @@ import type { TransportKind } from '../net/transport';
 import { makePerm, viewFor } from '../net/view';
 import type { PlayerView } from '../net/view';
 import { unlockAudio } from '../audio';
-import { play, preload, wildSound, audioPrefs, saveAudioPrefs } from '../sounds';
+import { play, playGroup, preload, wildSound, audioPrefs, saveAudioPrefs } from '../sounds';
 import { makeSaveFile, normalizeState, parseSaveFile, seatPlayers } from '../saves';
 import type { SaveFile } from '../saves';
 import { RULES_HTML } from './rules';
@@ -312,6 +312,7 @@ async function playDeal(): Promise<void> {
   refresh({ allOnPile: true, pileAt: s.dealer });
   btnSkip.hidden = false;
   // let every card finish gathering into the dealer's deck before any card is dealt out
+  playGroup('shuffle');
   let skipped = await dealWait(680 * speedMul());
   if (tok !== botToken) { btnSkip.hidden = true; return; }
 
