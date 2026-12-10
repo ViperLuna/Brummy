@@ -165,6 +165,9 @@ let durOverride: number | null = null;
 function refresh(opts: Parameters<Scene['render']>[2] = {}): void {
   if (!state) return;
   const s = state;
+  // every table update passes through here (human, bot, remote or guest), so sounds never miss a move
+  narrateFloating(s);
+  narrateActs(s);
   document.documentElement.style.setProperty('--dur', (durOverride ?? 0.6 * speedMul()) + 's');
   document.documentElement.style.setProperty('--flip', 0.45 * speedMul() + 's');
   for (const id of [...ui.selected]) if (!s.hands[ui.human].includes(id)) ui.selected.delete(id);
@@ -445,8 +448,6 @@ function narrateFloating(s: GameState): void {
 const CATCH_UP_GAP = 200;
 function next(): void {
   if (!state) return;
-  narrateFloating(state);
-  narrateActs(state);
   if (state.lastCall) return; // the last-call timer decides what happens next
   if (state.phase === 'roundOver') {
     if (state.winner !== null && lastOutRound !== state.round) {

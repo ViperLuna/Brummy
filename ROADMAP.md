@@ -93,3 +93,4 @@ Rules engine, 3-level bots, animated table, settings, rules page, autosave/expor
 - Sound loading failsafe: 404 = remembered as missing (silent); network/decode failure is not cached, so `preload()` retries failed narration (up to 3 background passes, 8s/16s apart) and `play()` retries on demand.
 - Narration queue gives up on a line that takes >4s to load (the download keeps going in the background and is cached for next time).
 - Card-down timing: the card move uses cubic-bezier(.22,.75,.25,1), which looks finished at ~55% of --dur, so deal/play sounds fire at 0.55 x flight (was 0.8, felt late).
+- Bug fixed: bots only called next() at the end of a whole turn, so per-move sounds (card pickups/placements, float narration) were missed for bot moves/spectating. `narrateFloating`/`narrateActs` now run from `refresh()`, which every state change goes through.
