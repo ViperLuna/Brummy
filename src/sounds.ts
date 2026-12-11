@@ -148,7 +148,7 @@ export function play(id: string, channel: Channel = 'voice', interrupt = false):
   if (audioPrefs.muted || audioPrefs[channel] <= 0) return;
   const ctx = audioContext();
   if (!ctx) return;
-  if (ctx.state === 'suspended') void ctx.resume();
+  if ((ctx.state as string) !== 'running') void ctx.resume();
   if (channel === 'sfx') { void load(id).then((b) => { if (b) void start(b, 'sfx', GAIN[id] ?? 1); }); return; }
   if (interrupt) { voiceGen++; stopVoice(); voiceTail = Promise.resolve(); }
   const gen = voiceGen;
@@ -182,7 +182,7 @@ export function playGroup(group: string): void {
 export function ding(): void {
   const ctx = audioContext();
   if (!ctx || audioPrefs.muted || audioPrefs.sfx <= 0) return;
-  if (ctx.state === 'suspended') void ctx.resume();
+  if ((ctx.state as string) !== 'running') void ctx.resume();
   const now = ctx.currentTime;
   const out = ctx.createGain();
   out.gain.setValueAtTime(0.0001, now);
@@ -239,7 +239,7 @@ export function playSentence(ids: string[], opts: { fallback?: string; interrupt
   if (audioPrefs.muted || audioPrefs.voice <= 0) return;
   const ctx = audioContext();
   if (!ctx) return;
-  if (ctx.state === 'suspended') void ctx.resume();
+  if ((ctx.state as string) !== 'running') void ctx.resume();
   if (opts.interrupt) { voiceGen++; stopVoice(); voiceTail = Promise.resolve(); }
   const gen = voiceGen;
   voiceTail = voiceTail.then(async () => {
